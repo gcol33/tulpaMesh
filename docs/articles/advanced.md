@@ -14,7 +14,7 @@ pak::pak("gcol33/tulpaMesh")
 
 For global-scale species distribution models or climate fields, you need
 a mesh on the sphere.
-[`tulpa_mesh_sphere()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh_sphere.md)
+[`tulpa_mesh_sphere()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh_sphere.md)
 generates one by recursive subdivision of an icosahedron.
 
 ``` r
@@ -101,7 +101,7 @@ globe$n_vertices - globe$n_edges + globe$n_triangles
 
 For spatio-temporal SPDE models, the temporal dimension needs its own
 mesh.
-[`tulpa_mesh_1d()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh_1d.md)
+[`tulpa_mesh_1d()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh_1d.md)
 produces knots with tridiagonal FEM matrices that combine with the
 spatial mesh via Kronecker products.
 
@@ -171,7 +171,7 @@ cat(m_irr$n, "knots from", length(times_irr), "unique time points\n")
 ## Metric graph meshes
 
 For SPDE models along roads, rivers, or coastlines,
-[`tulpa_mesh_graph()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh_graph.md)
+[`tulpa_mesh_graph()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh_graph.md)
 builds a 1D FEM mesh along network edges.
 
 ``` r
@@ -245,7 +245,7 @@ g_sf
 ## Non-stationary FEM
 
 For fields where the range or variance changes across space,
-[`fem_matrices_nonstationary()`](https://github.com/gcol33/tulpaMesh/reference/fem_matrices_nonstationary.md)
+[`fem_matrices_nonstationary()`](https://gillescolling.com/tulpaMesh/reference/fem_matrices_nonstationary.md)
 computes weighted FEM matrices in C++:
 
 ``` r
@@ -322,5 +322,5 @@ fem_par <- fem_matrices(mesh_large, parallel = TRUE)
 
 # Results are identical
 max(abs(fem_seq$C - fem_par$C))
-#> [1] 8.673617e-19
+#> [1] 4.336809e-19
 ```

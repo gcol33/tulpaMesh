@@ -13,7 +13,7 @@ pak::pak("gcol33/tulpaMesh")
 ## Custom boundaries
 
 By default,
-[`tulpa_mesh()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh.md)
+[`tulpa_mesh()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh.md)
 uses the convex hull extended by 10%. You can provide an explicit
 boundary as a coordinate matrix:
 
@@ -126,7 +126,7 @@ plot(mesh_h, vertex_col = "black", main = "Mesh with hole")
 
 Physical barriers (coastlines, rivers) prevent the spatial field from
 smoothing across them. Mark barrier triangles and pass them to
-[`fem_matrices()`](https://github.com/gcol33/tulpaMesh/reference/fem_matrices.md):
+[`fem_matrices()`](https://gillescolling.com/tulpaMesh/reference/fem_matrices.md):
 
 ``` r
 

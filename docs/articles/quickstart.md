@@ -58,7 +58,7 @@ plot(mesh_fine, main = "Refined mesh (max_edge = 0.08)")
 
 ## Getting FEM matrices
 
-[`fem_matrices()`](https://github.com/gcol33/tulpaMesh/reference/fem_matrices.md)
+[`fem_matrices()`](https://gillescolling.com/tulpaMesh/reference/fem_matrices.md)
 returns the three sparse matrices needed for SPDE models:
 
 - **C**: mass matrix (consistent, symmetric positive definite)
@@ -113,9 +113,9 @@ mesh_f
 ## Mesh quality
 
 Check triangle quality with
-[`mesh_quality()`](https://github.com/gcol33/tulpaMesh/reference/mesh_quality.md)
+[`mesh_quality()`](https://gillescolling.com/tulpaMesh/reference/mesh_quality.md)
 and
-[`mesh_summary()`](https://github.com/gcol33/tulpaMesh/reference/mesh_summary.md):
+[`mesh_summary()`](https://gillescolling.com/tulpaMesh/reference/mesh_summary.md):
 
 ``` r
 
@@ -158,9 +158,9 @@ mesh_summary(mesh_r)
 ## Next steps
 
 - [Spatial
-  Workflows](https://github.com/gcol33/tulpaMesh/articles/workflows.md)
+  Workflows](https://gillescolling.com/tulpaMesh/articles/workflows.md)
   – boundary constraints, barrier models, sf integration
 
 - [Spherical and Temporal
-  Meshes](https://github.com/gcol33/tulpaMesh/articles/advanced.md) –
+  Meshes](https://gillescolling.com/tulpaMesh/articles/advanced.md) –
   global meshes, space-time, metric graphs

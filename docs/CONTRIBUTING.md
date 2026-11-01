@@ -33,7 +33,7 @@ to uphold this code and maintain a respectful, inclusive environment.
 
 This installation guide is focused on development. For regular
 installation, please see the
-[README](https://github.com/gcol33/tulpaMesh/README.md).
+[README](https://gillescolling.com/tulpaMesh/README.md).
 
 ### Obtaining the source
 

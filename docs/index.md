@@ -2,122 +2,225 @@
 
 *a mesh from scattered points*
 
-**Spatial meshes and finite-element matrices for SPDE models, built on a
-constrained Delaunay triangulation in C++.**
+tulpaMesh builds triangular meshes from point coordinates, such as
+survey sites or sampling stations, and assembles the finite-element
+matrices that spatial models based on stochastic partial differential
+equations (SPDE) need.
 
-Hand it a point cloud. `tulpaMesh` triangulates it, refines the
-triangles to a guaranteed minimum angle (Ruppert), and assembles the
-mass, stiffness, and projection matrices the SPDE approach (Lindgren,
-Rue & Lindstrom 2011) needs. The triangulation runs on the
-[CDT](https://github.com/artem-ogre/CDT) header-only library with exact
-geometric predicates; the FEM assembly has no dependency beyond Rcpp and
-Matrix. It is the mesh backend for the `tulpa` Bayesian engine and runs
-standalone for any spatial triangulation task.
+The package is the mesh backend for the
+[tulpa](https://gillescolling.com/tulpa/) Bayesian modelling engine and
+runs standalone for any spatial triangulation task. It triangulates the
+points with the constrained Delaunay triangulation of the
+[CDT](https://github.com/artem-ogre/CDT) C++ library (Amirkhanov 2024),
+which uses exact geometric predicates, and can refine the triangles
+until every angle exceeds a minimum. From the mesh it assembles the
+mass, stiffness and projection matrices of the SPDE approach (Lindgren,
+Rue and Lindström 2011) as sparse matrices. You set the mesh resolution,
+check the triangle quality and pass the matrices to the spatial model.
+
+tulpaMesh supports:
+
+- **Meshes from points or boundaries.**
+  [`tulpa_mesh()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh.md)
+  takes a coordinate matrix, a formula with a data frame, or a boundary
+  polygon from [sf](https://r-spatial.github.io/sf/), with holes. A
+  maximum edge length sets the density, and Ruppert refinement enforces
+  a minimum angle or a maximum triangle area.
+- **Finite-element matrices.**
+  [`fem_matrices()`](https://gillescolling.com/tulpaMesh/reference/fem_matrices.md)
+  returns the mass, stiffness and projection matrices, with a lumped
+  mass option and parallel assembly. Quadratic elements and spatially
+  varying range and variance have their own assembly functions.
+- **Barrier models.** A field that must not cross a coastline or another
+  region (Bakka et al. 2019) gets zero stiffness across the barrier
+  triangles.
+- **Spheres, time and networks.** Icosahedral meshes for global models,
+  one-dimensional meshes for time, and metric-graph meshes for rivers
+  and roads use the same matrix assembly.
+- **Conversion from fmesher.** An existing mesh from
+  [fmesher](https://cran.r-project.org/package=fmesher) converts with
+  [`as_tulpa_mesh()`](https://gillescolling.com/tulpaMesh/reference/as_tulpa_mesh.md)
+  and gives the same matrices.
+
+The automated tests compare the mass and stiffness matrices with those
+fmesher assembles on the same mesh and require them to match.
 
 ## Installation
 
+Install the released version from CRAN:
+
 ``` r
 
-install.packages("tulpaMesh")            # CRAN
+install.packages("tulpaMesh")
+```
 
-install.packages("pak")                  # development version
+CRAN provides binaries for Windows and macOS, which need no build tools.
+
+The development version compiles C++17 code. Install the build tools for
+your operating system first:
+
+| Operating system | Build tools |
+|----|----|
+| Windows | [Rtools](https://cran.r-project.org/bin/windows/Rtools/) matching your R version |
+| macOS | Run `xcode-select --install` in Terminal |
+| Debian / Ubuntu | Install `r-base-dev` |
+
+Check that R can find the compiler:
+
+``` r
+
+pkgbuild::has_build_tools(debug = TRUE)
+```
+
+Then install tulpaMesh from GitHub:
+
+``` r
+
+# install.packages("pak")
 pak::pak("gcol33/tulpaMesh")
 ```
 
-## Quick start
+The build needs GNU make. The triangulation library is bundled in the
+package sources and the threading library comes with
+[RcppParallel](https://rcppcore.github.io/RcppParallel/), so no other
+system library is needed.
+
+### Optional: parallel assembly
+
+`parallel = TRUE` in
+[`fem_matrices()`](https://gillescolling.com/tulpaMesh/reference/fem_matrices.md)
+assembles the matrices on several CPU threads through RcppParallel’s
+thread pool. No compiler setup is needed: RcppParallel ships its
+threading library, and on platforms where that library is unavailable it
+falls back to its own portable backend. The result is the same at any
+thread count.
+
+## Usage
+
+1.  Build a mesh from the coordinates with
+    [`tulpa_mesh()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh.md).
+2.  Check the triangles with
+    [`mesh_summary()`](https://gillescolling.com/tulpaMesh/reference/mesh_summary.md)
+    or [`plot()`](https://rdrr.io/r/graphics/plot.default.html).
+3.  Assemble the matrices with
+    [`fem_matrices()`](https://gillescolling.com/tulpaMesh/reference/fem_matrices.md).
+
+The input is a two-column matrix of coordinates in a planar projection,
+or a formula naming two columns of a data frame. Coordinates in
+longitude and latitude belong on a spherical mesh ([Spherical and
+Temporal
+Meshes](https://gillescolling.com/tulpaMesh/articles/advanced.html)).
 
 ``` r
 
 library(tulpaMesh)
 
 coords <- cbind(runif(200), runif(200))
-mesh   <- tulpa_mesh(coords, max_edge = 0.1)
-fem    <- fem_matrices(mesh, obs_coords = coords)
-# fem$C (mass), fem$G (stiffness), fem$A (projection), ready for SPDE
+mesh <- tulpa_mesh(coords)
+mesh
+#> tulpa_mesh:
+#>   Vertices:   212 
+#>   Triangles:  410 
+#>   Edges:      621
 ```
 
-## Drop-in for fmesher
-
-If you already build SPDE meshes with `fmesher`, convert an existing
-mesh and get the same C, G, and A matrices:
+Without further arguments the mesh is the Delaunay triangulation of the
+points, extended by a margin around their hull. `max_edge` adds vertices
+on a hexagonal lattice so that no edge exceeds the given length, and
+`min_angle` or `max_area` run Ruppert refinement to the stated quality.
 
 ``` r
 
-library(fmesher)
-fm  <- fm_mesh_2d(loc = coords, max.edge = c(0.3, 0.6))
-tm  <- as_tulpa_mesh(fm)        # direct conversion
-fem <- fem_matrices(tm)         # same C, G, A
+mesh <- tulpa_mesh(coords, max_edge = 0.1)
+fem <- fem_matrices(mesh, obs_coords = coords)
+dim(fem$A)
+#> [1] 200 305
 ```
 
-## Mesh generation
+The result contains the mass matrix `C`, the stiffness matrix `G` and,
+when observation coordinates are given, the projection matrix `A` with
+one row per observation and one column per mesh vertex. [Quick
+Start](https://gillescolling.com/tulpaMesh/articles/quickstart.html)
+continues with mesh density, the formula interface and quality
+diagnostics.
 
-- [`tulpa_mesh()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh.md):
-  constrained Delaunay from points, a `~ x + y` formula, or an `sf`
-  boundary (POLYGON, MULTIPOLYGON, holes). Ruppert refinement via
-  `min_angle` and `max_area`; hexagonal-lattice density via `max_edge`.
-- [`tulpa_mesh_sphere()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh_sphere.md):
-  icosahedral geodesic meshes with 3D surface FEM, for global-scale
-  models.
-- [`tulpa_mesh_1d()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh_1d.md):
-  temporal meshes with tridiagonal FEM, for space-time SPDE.
-- [`tulpa_mesh_graph()`](https://github.com/gcol33/tulpaMesh/reference/tulpa_mesh_graph.md):
-  metric-graph meshes for river and road networks.
+## Boundaries and barriers
 
-## FEM assembly
-
-[`fem_matrices()`](https://github.com/gcol33/tulpaMesh/reference/fem_matrices.md)
-returns the mass (C), stiffness (G), and projection (A) sparse matrices.
-The options cover the cases SPDE work runs into:
-
-- `lumped = TRUE`: diagonal mass matrix for the SPDE Q-builder.
-- `parallel = TRUE`: multithreaded assembly via RcppParallel/TBB.
-- `barrier = ...`: barrier models (Bakka et al. 2019), where the field
-  cannot cross a region such as a coastline.
-- [`fem_matrices_p2()`](https://github.com/gcol33/tulpaMesh/reference/fem_matrices_p2.md):
-  quadratic (P2) elements on 6-node triangles for higher accuracy.
-- [`fem_matrices_nonstationary()`](https://github.com/gcol33/tulpaMesh/reference/fem_matrices_nonstationary.md):
-  spatially varying range and variance.
-
-## Barrier model on a coastline
+A boundary polygon from sf restricts the mesh to a study area, with
+holes left untriangulated. A barrier model keeps a spatial field from
+crossing a region such as a coastline:
+[`barrier_triangles()`](https://gillescolling.com/tulpaMesh/reference/barrier_triangles.md)
+identifies the triangles inside the barrier polygons, and the stiffness
+matrix then carries zero stiffness across them.
 
 ``` r
 
 library(sf)
 
-barrier <- st_polygon(list(rbind(c(3,3), c(7,3), c(7,7), c(3,7), c(3,3))))
-bt      <- barrier_triangles(mesh, st_sfc(barrier))
-fem     <- fem_matrices(mesh, barrier = bt)
-# fem$G carries zero stiffness across the barrier triangles
+barrier <- st_polygon(list(rbind(c(3, 3), c(7, 3), c(7, 7), c(3, 7), c(3, 3))))
+bt <- barrier_triangles(mesh, st_sfc(barrier))
+fem <- fem_matrices(mesh, barrier = bt)
 ```
 
-## Quality, diagnostics, and mesh operations
+[Spatial
+Workflows](https://gillescolling.com/tulpaMesh/articles/workflows.html)
+covers custom boundaries, polygons with holes, barrier models,
+subdivision and adaptive refinement.
 
-- [`mesh_quality()`](https://github.com/gcol33/tulpaMesh/reference/mesh_quality.md)
-  /
-  [`mesh_summary()`](https://github.com/gcol33/tulpaMesh/reference/mesh_summary.md):
-  per-triangle angles, aspect ratio, area, and their min/median/max.
-- [`plot()`](https://rdrr.io/r/graphics/plot.default.html): mesh
-  visualization, with `color = "quality"` to shade by minimum angle.
-- [`subdivide_mesh()`](https://github.com/gcol33/tulpaMesh/reference/subdivide_mesh.md),
-  [`subset_mesh()`](https://github.com/gcol33/tulpaMesh/reference/subset_mesh.md),
-  [`mesh_components()`](https://github.com/gcol33/tulpaMesh/reference/mesh_components.md):
-  1-to-4 subdivision, submesh extraction, connected-component finding.
-- [`refine_mesh()`](https://github.com/gcol33/tulpaMesh/reference/refine_mesh.md):
-  adaptive refinement from per-triangle error indicators.
-- [`barrier_triangles()`](https://github.com/gcol33/tulpaMesh/reference/barrier_triangles.md),
-  [`mesh_crs()`](https://github.com/gcol33/tulpaMesh/reference/mesh_crs.md),
-  [`set_crs()`](https://github.com/gcol33/tulpaMesh/reference/mesh_crs.md):
-  barrier identification and CRS handling.
+## Spheres, time and networks
+
+[`tulpa_mesh_sphere()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh_sphere.md)
+subdivides an icosahedron into a geodesic mesh for global models, with
+the matrices assembled on the surface.
+[`tulpa_mesh_1d()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh_1d.md)
+builds a mesh over time knots for space-time models.
+[`tulpa_mesh_graph()`](https://gillescolling.com/tulpaMesh/reference/tulpa_mesh_graph.md)
+builds a mesh over the edges of a river or road network. [Spherical and
+Temporal
+Meshes](https://gillescolling.com/tulpaMesh/articles/advanced.html)
+works through each, together with non-stationary and quadratic-element
+assembly.
+
+## Mesh quality and operations
+
+[`mesh_quality()`](https://gillescolling.com/tulpaMesh/reference/mesh_quality.md)
+returns the angles, aspect ratio and area of every triangle, and
+[`mesh_summary()`](https://gillescolling.com/tulpaMesh/reference/mesh_summary.md)
+their minimum, median and maximum. The plot method shades the triangles
+by their minimum angle with `color = "quality"`.
+[`subdivide_mesh()`](https://gillescolling.com/tulpaMesh/reference/subdivide_mesh.md)
+splits every triangle into four,
+[`subset_mesh()`](https://gillescolling.com/tulpaMesh/reference/subset_mesh.md)
+extracts a submesh,
+[`mesh_components()`](https://gillescolling.com/tulpaMesh/reference/mesh_components.md)
+finds disconnected parts, and
+[`refine_mesh()`](https://gillescolling.com/tulpaMesh/reference/refine_mesh.md)
+refines the triangles with the largest error indicators.
 
 ## Documentation
 
-- [Quick
-  Start](https://gillescolling.com/tulpaMesh/articles/quickstart.html)
+Start with [Quick
+Start](https://gillescolling.com/tulpaMesh/articles/quickstart.html):
+one path from a coordinate matrix to the finite-element matrices, with
+mesh density, the formula interface and quality checks.
+
 - [Spatial
-  Workflows](https://gillescolling.com/tulpaMesh/articles/workflows.html)
+  Workflows](https://gillescolling.com/tulpaMesh/articles/workflows.html):
+  boundaries, polygons with holes, barrier models, subdivision, adaptive
+  refinement and conversion from fmesher.
 - [Spherical and Temporal
-  Meshes](https://gillescolling.com/tulpaMesh/articles/advanced.html)
-- [Full Reference](https://gillescolling.com/tulpaMesh/reference/)
+  Meshes](https://gillescolling.com/tulpaMesh/articles/advanced.html):
+  spheres, time, metric graphs, non-stationary and quadratic elements,
+  parallel assembly.
+- [Full reference](https://gillescolling.com/tulpaMesh/reference/):
+  every function, grouped by job.
+
+## Getting help
+
+Questions and bug reports go to the [GitHub
+issues](https://github.com/gcol33/tulpaMesh/issues). A bug report is
+easiest to act on with a small reproducible example, for instance made
+with [reprex](https://reprex.tidyverse.org/).
 
 ## Support
 
@@ -133,18 +236,42 @@ say thanks. It helps with my coffee addiction.
 [![Buy Me A
 Coffee](https://img.shields.io/badge/-Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/gcol33)
 
+## Acknowledgements
+
+The constrained Delaunay triangulation comes from the
+[CDT](https://github.com/artem-ogre/CDT) header-only library by Artem
+Amirkhanov, with the exact geometric predicates by William C. Lenthe.
+
 ## License
 
-MIT (see the LICENSE.md file)
+tulpaMesh is licensed under MIT. Two bundled components carry their own
+licences:
+
+- The CDT library (`src/cdt/`) by Artem Amirkhanov, under MPL-2.0.
+- The geometric predicates (`src/cdt/predicates.h`) by William C.
+  Lenthe, under the 3-clause BSD licence.
 
 ## Citation
 
+``` text
+Colling G (2026). _tulpaMesh: Constrained Delaunay Triangulation Meshes
+for Spatial SPDE Models_. doi:10.32614/CRAN.package.tulpaMesh
+<https://doi.org/10.32614/CRAN.package.tulpaMesh>.
+<https://CRAN.R-project.org/package=tulpaMesh>.
+```
+
+BibTeX:
+
 ``` bibtex
-@software{tulpaMesh,
-  author = {Colling, Gilles},
+@Manual{,
   title = {tulpaMesh: Constrained Delaunay Triangulation Meshes for Spatial SPDE Models},
+  author = {Gilles Colling},
   year = {2026},
   url = {https://CRAN.R-project.org/package=tulpaMesh},
-  doi = {10.32614/CRAN.package.tulpaMesh}
+  doi = {10.32614/CRAN.package.tulpaMesh},
 }
 ```
+
+Download the citation as
+[BibTeX](https://gillescolling.com/tulpaMesh/tulpaMesh.bib) or
+[RIS](https://gillescolling.com/tulpaMesh/tulpaMesh.ris).

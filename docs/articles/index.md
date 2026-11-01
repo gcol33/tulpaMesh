@@ -1,13 +1,13 @@
 # Articles
 
-### Getting Started
+### Get started
 
 - [Quick
-  Start](https://github.com/gcol33/tulpaMesh/articles/quickstart.md):
+  Start](https://gillescolling.com/tulpaMesh/articles/quickstart.md):
 
 ### Guides
 
 - [Spatial
-  Workflows](https://github.com/gcol33/tulpaMesh/articles/workflows.md):
+  Workflows](https://gillescolling.com/tulpaMesh/articles/workflows.md):
 - [Spherical and Temporal
-  Meshes](https://github.com/gcol33/tulpaMesh/articles/advanced.md):
+  Meshes](https://gillescolling.com/tulpaMesh/articles/advanced.md):

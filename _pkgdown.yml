@@ -1,4 +1,4 @@
-url: https://github.com/gcol33/tulpaMesh
+url: https://gillescolling.com/tulpaMesh
 template:
   bootstrap: 5
   bootswatch: sandstone
@@ -39,21 +39,12 @@ navbar:
     - news
     right:
     - search
-    - lightswitch
     - github
+    - lightswitch
   components:
     intro:
-      text: Get Started
+      text: Get started
       href: articles/quickstart.html
-    articles:
-      text: Articles
-      menu:
-      - text: Quick Start
-        href: articles/quickstart.html
-      - text: Spatial Workflows
-        href: articles/workflows.html
-      - text: Spherical and Temporal Meshes
-        href: articles/advanced.html
     github:
       icon: fab fa-github
       href: https://github.com/gcol33/tulpaMesh
@@ -92,11 +83,11 @@ reference:
   - as_tulpa_mesh
   - mesh_crs
 articles:
-- title: Getting Started
-  navbar: ~
-  contents: quickstart
+- title: Get started
+  contents:
+  - quickstart
 - title: Guides
-  navbar: ~
+  navbar: Guides
   contents:
   - workflows
   - advanced
