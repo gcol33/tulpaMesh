@@ -1,10 +1,5 @@
 # Articles
 
-### Get started
-
-- [Quick
-  Start](https://gillescolling.com/tulpaMesh/articles/quickstart.md):
-
 ### Guides
 
 - [Spatial

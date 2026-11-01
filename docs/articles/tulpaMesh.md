@@ -35,7 +35,7 @@ The mesh extends slightly beyond the convex hull of your points
 plot(mesh, vertex_col = "steelblue", main = "Basic mesh")
 ```
 
-![](quickstart_files/figure-html/plot-basic-1.svg)
+![](tulpaMesh_files/figure-html/plot-basic-1.svg)
 
 ## Controlling mesh density
 
@@ -54,7 +54,7 @@ mesh_fine
 plot(mesh_fine, main = "Refined mesh (max_edge = 0.08)")
 ```
 
-![](quickstart_files/figure-html/refined-mesh-1.svg)
+![](tulpaMesh_files/figure-html/refined-mesh-1.svg)
 
 ## Getting FEM matrices
 
@@ -137,7 +137,7 @@ Color triangles by minimum angle:
 plot(mesh_fine, color = "quality", main = "Colored by minimum angle")
 ```
 
-![](quickstart_files/figure-html/quality-plot-1.svg)
+![](tulpaMesh_files/figure-html/quality-plot-1.svg)
 
 ## Ruppert refinement
 

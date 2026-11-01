@@ -3,9 +3,9 @@ pkgdown: 2.2.1
 pkgdown_sha: ~
 articles:
   advanced: advanced.html
-  quickstart: quickstart.html
+  tulpaMesh: tulpaMesh.html
   workflows: workflows.html
-last_built: 2026-11-01T15:59Z
+last_built: 2026-11-01T23:28Z
 urls:
   reference: https://gillescolling.com/tulpaMesh/reference
   article: https://gillescolling.com/tulpaMesh/articles

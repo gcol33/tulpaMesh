@@ -140,7 +140,7 @@ dim(fem$A)
 The result contains the mass matrix `C`, the stiffness matrix `G` and,
 when observation coordinates are given, the projection matrix `A` with
 one row per observation and one column per mesh vertex. [Quick
-Start](https://gillescolling.com/tulpaMesh/articles/quickstart.html)
+Start](https://gillescolling.com/tulpaMesh/articles/tulpaMesh.html)
 continues with mesh density, the formula interface and quality
 diagnostics.
 
@@ -189,7 +189,7 @@ largest error indicators.
 ## Documentation
 
 Start with [Quick
-Start](https://gillescolling.com/tulpaMesh/articles/quickstart.html):
+Start](https://gillescolling.com/tulpaMesh/articles/tulpaMesh.html):
 one path from a coordinate matrix to the finite-element matrices, with
 mesh density, the formula interface and quality checks.
 

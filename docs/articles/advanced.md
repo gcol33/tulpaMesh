@@ -322,5 +322,5 @@ fem_par <- fem_matrices(mesh_large, parallel = TRUE)
 
 # Results are identical
 max(abs(fem_seq$C - fem_par$C))
-#> [1] 4.336809e-19
+#> [1] 2.168404e-19
 ```
