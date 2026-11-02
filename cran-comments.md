@@ -2,33 +2,21 @@
 
 0 errors | 0 warnings | 0 notes
 
-## Resubmission
+## Changes since last CRAN release (0.1.3 -> 0.1.4)
 
-The 0.1.2 submission was archived by the incoming pretest with one NOTE:
-"Non-standard file/directory found at top level: '_build.R'". That was a local
-build helper that had been swept into the tarball; it is removed and the build
-ignore rules now exclude top-level helper scripts.
+Bug fixes in `tulpa_mesh()`:
 
-This version also fixes the additional issue reported for the released 0.1.1 on
-the musl (Alpine Linux) flavour, where parallel FEM assembly failed to compile
-because it referenced Intel TBB symbols directly. The worker no longer uses any
-TBB-specific API, so the package builds on the TinyThread backend that
-`RcppParallel` uses where TBB is unavailable.
-
-## Changes since last CRAN release (0.1.1 -> 0.1.3)
-
-* Parallel FEM assembly no longer references Intel TBB symbols directly; it
-  builds on the `RcppParallel` TinyThread backend (musl) as well as TBB.
-* Fixed `tulpa_mesh(max_edge = ...)` collapsing to zero triangles for some
-  `(max_edge, cutoff)` settings: boundary and hole vertices are now protected
-  from deduplication so the constraint loop stays closed.
-* `tulpa_mesh()` now errors when the triangulation yields zero triangles
-  instead of returning an empty mesh with all-zero FEM matrices.
+* Meshes no longer contain vertices outside every triangle, which carried
+  zero mass in the finite element matrices and made SPDE precision matrices
+  singular on those nodes.
+* The `extend` argument now reaches the documented fraction of the domain
+  diameter, and the outer `max_edge` value is applied to the extension region.
+* `extend = 0` without a boundary no longer fails with zero triangles.
 
 ## Test environments
 
-* local: Windows 11 Pro, R 4.5.2
-* win-builder: R-devel (pending)
+* local: Windows 11 Pro, R 4.6.1
+* win-builder: R-devel
 
 ## Downstream dependencies
 

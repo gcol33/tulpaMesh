@@ -1,6 +1,6 @@
 Package: tulpaMesh
 Title: Constrained Delaunay Triangulation Meshes for Spatial 'SPDE' Models
-Version: 0.1.3
+Version: 0.1.4
 Authors@R: c(
     person("Gilles", "Colling", email = "gilles.colling051@gmail.com",
            role = c("aut", "cre", "cph"),
@@ -48,4 +48,4 @@ LinkingTo:
 Config/testthat/edition: 3
 URL: https://gillescolling.com/tulpaMesh/, https://github.com/gcol33/tulpaMesh
 BugReports: https://github.com/gcol33/tulpaMesh/issues
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.0

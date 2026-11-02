@@ -1,3 +1,22 @@
+# tulpaMesh 0.1.4
+
+* `tulpa_mesh()` no longer returns vertices that belong to no triangle
+  (#4). Lattice points from `max_edge` were laid over the bounding box of
+  the domain, so points in its corners fell outside the constraint loop and
+  received zero mass in `fem_matrices()`. The lattice is now generated only
+  inside the domain, and the triangulation drops any vertex that no triangle
+  references (for example input points outside a user `boundary`).
+* `extend` now reaches the documented distance: the extended boundary is the
+  outward buffer of the convex hull of `coords` by `extend` times the domain
+  diameter, with rounded corners. Previously the hull was scaled about its
+  centroid, which reached roughly half that distance.
+* The outer value of `max_edge = c(inner, outer)` now sets the lattice
+  spacing and boundary segment length in the extension region, as
+  documented; it was previously ignored.
+* `tulpa_mesh(extend = 0)` without a `boundary` now triangulates the convex
+  hull of the points instead of failing with zero triangles.
+* `n_input_points` now counts the supplied coordinates.
+
 # tulpaMesh 0.1.3
 
 * Parallel FEM assembly (`fem_matrices(parallel = TRUE)`) no longer references

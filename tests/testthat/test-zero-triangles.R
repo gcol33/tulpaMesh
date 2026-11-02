@@ -51,7 +51,6 @@ test_that("fem_matrices on a max_edge mesh is non-degenerate", {
 
 test_that("tulpa_mesh errors loudly on a genuinely degenerate (collinear) input", {
   collinear <- cbind(seq(0, 1, length.out = 20), seq(0, 1, length.out = 20))
-  expect_error(tulpa_mesh(collinear), "0 triangles")
   expect_error(tulpa_mesh(collinear, extend = 0), "0 triangles")
 })
 

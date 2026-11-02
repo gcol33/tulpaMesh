@@ -26,8 +26,10 @@ export(tulpa_mesh_sphere)
 importFrom(Rcpp,sourceCpp)
 importFrom(RcppParallel,RcppParallelLibs)
 importFrom(grDevices,hcl.colors)
-importFrom(graphics,lines)
-importFrom(graphics,points)
-importFrom(graphics,polygon)
+importFrom(graphics,
+  lines,
+  points,
+  polygon
+)
 importFrom(stats,median)
 useDynLib(tulpaMesh, .registration = TRUE)

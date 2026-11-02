@@ -44,34 +44,9 @@ barrier_triangles <- function(mesh, barriers) {
     }
     inside <- rep(FALSE, nrow(centroids))
     for (poly in barriers) {
-      poly <- as.matrix(poly)
-      for (i in seq_len(nrow(centroids))) {
-        if (!inside[i]) {
-          inside[i] <- point_in_poly(centroids[i, 1], centroids[i, 2], poly)
-        }
-      }
+      inside <- inside | points_in_polygon(centroids[, 1], centroids[, 2], poly)
     }
   }
 
   inside
-}
-
-# Ray casting point-in-polygon test
-point_in_poly <- function(px, py, poly) {
-  n <- nrow(poly)
-  crossings <- 0L
-  for (i in seq_len(n)) {
-    j <- if (i == n) 1L else i + 1L
-    y0 <- poly[i, 2]
-    y1 <- poly[j, 2]
-    x0 <- poly[i, 1]
-    x1 <- poly[j, 1]
-    if ((y0 <= py && y1 > py) || (y1 <= py && y0 > py)) {
-      t <- (py - y0) / (y1 - y0)
-      if (px < x0 + t * (x1 - x0)) {
-        crossings <- crossings + 1L
-      }
-    }
-  }
-  (crossings %% 2L) == 1L
 }

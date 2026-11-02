@@ -21,6 +21,85 @@
 
 using namespace Rcpp;
 
+// Remove the triangles outside the meshed domain. With constraint edges the
+// domain is the region enclosed by them (outer triangles and holes are
+// erased). Without constraint edges the domain is the convex hull of the
+// points: the depth-based classification would mark every triangle as outer,
+// so only the super-triangle is removed.
+static void erase_outside_domain(CDT::Triangulation<double>& cdt,
+                                 bool has_constraints) {
+    if (has_constraints) {
+        cdt.eraseOuterTrianglesAndHoles();
+    } else {
+        cdt.eraseSuperTriangle();
+    }
+}
+
+// Convert a finished CDT triangulation into the R mesh list. Vertices that no
+// triangle references (points left outside the constraint loop, whose
+// triangles eraseOuterTrianglesAndHoles removed) are dropped and the
+// remaining vertices renumbered in their original order, so every returned
+// vertex carries mass in the FEM matrices.
+static List cdt_to_mesh_list(const CDT::Triangulation<double>& cdt) {
+    const auto& tri_verts = cdt.vertices;
+    const auto& triangles = cdt.triangles;
+    const int n_all = static_cast<int>(tri_verts.size());
+    const int n_tri = static_cast<int>(triangles.size());
+
+    std::vector<int> new_index(n_all, -1);
+    for (int i = 0; i < n_tri; i++) {
+        for (int j = 0; j < 3; j++) {
+            new_index[triangles[i].vertices[j]] = 0;
+        }
+    }
+    int n_verts = 0;
+    for (int i = 0; i < n_all; i++) {
+        if (new_index[i] == 0) new_index[i] = n_verts++;
+    }
+
+    NumericMatrix out_vertices(n_verts, 2);
+    for (int i = 0; i < n_all; i++) {
+        if (new_index[i] < 0) continue;
+        out_vertices(new_index[i], 0) = tri_verts[i].x;
+        out_vertices(new_index[i], 1) = tri_verts[i].y;
+    }
+
+    // Triangles (1-based indices for R)
+    IntegerMatrix out_triangles(n_tri, 3);
+    for (int i = 0; i < n_tri; i++) {
+        for (int j = 0; j < 3; j++) {
+            out_triangles(i, j) = new_index[triangles[i].vertices[j]] + 1;
+        }
+    }
+
+    // Edge list (unique edges from triangles, 1-based)
+    std::set<std::pair<int,int>> edge_set;
+    for (int i = 0; i < n_tri; i++) {
+        for (int j = 0; j < 3; j++) {
+            int v1 = out_triangles(i, j);
+            int v2 = out_triangles(i, (j + 1) % 3);
+            if (v1 > v2) std::swap(v1, v2);
+            edge_set.insert({v1, v2});
+        }
+    }
+    IntegerMatrix out_edges(edge_set.size(), 2);
+    int idx = 0;
+    for (const auto& e : edge_set) {
+        out_edges(idx, 0) = e.first;
+        out_edges(idx, 1) = e.second;
+        idx++;
+    }
+
+    return List::create(
+        Named("vertices") = out_vertices,
+        Named("triangles") = out_triangles,
+        Named("edges") = out_edges,
+        Named("n_vertices") = n_verts,
+        Named("n_triangles") = n_tri,
+        Named("n_edges") = static_cast<int>(edge_set.size())
+    );
+}
+
 // [[Rcpp::export]]
 List cpp_triangulate(
     NumericMatrix points,
@@ -61,57 +140,11 @@ List cpp_triangulate(
     if (!constraint_edges.empty()) {
         cdt.insertEdges(constraint_edges);
     }
-    cdt.eraseOuterTrianglesAndHoles();
+    erase_outside_domain(cdt, !constraint_edges.empty());
 
-    // Extract results
-    const auto& tri_verts = cdt.vertices;
-    const auto& triangles = cdt.triangles;
-
-    int n_verts = static_cast<int>(tri_verts.size());
-    int n_tri = static_cast<int>(triangles.size());
-
-    // Vertices (may include Steiner points added by CDT)
-    NumericMatrix out_vertices(n_verts, 2);
-    for (int i = 0; i < n_verts; i++) {
-        out_vertices(i, 0) = tri_verts[i].x;
-        out_vertices(i, 1) = tri_verts[i].y;
-    }
-
-    // Triangles (1-based indices for R)
-    IntegerMatrix out_triangles(n_tri, 3);
-    for (int i = 0; i < n_tri; i++) {
-        out_triangles(i, 0) = static_cast<int>(triangles[i].vertices[0]) + 1;
-        out_triangles(i, 1) = static_cast<int>(triangles[i].vertices[1]) + 1;
-        out_triangles(i, 2) = static_cast<int>(triangles[i].vertices[2]) + 1;
-    }
-
-    // Edge list (unique edges from triangles, 1-based)
-    std::set<std::pair<int,int>> edge_set;
-    for (int i = 0; i < n_tri; i++) {
-        for (int j = 0; j < 3; j++) {
-            int v1 = out_triangles(i, j);
-            int v2 = out_triangles(i, (j + 1) % 3);
-            if (v1 > v2) std::swap(v1, v2);
-            edge_set.insert({v1, v2});
-        }
-    }
-    IntegerMatrix out_edges(edge_set.size(), 2);
-    int idx = 0;
-    for (const auto& e : edge_set) {
-        out_edges(idx, 0) = e.first;
-        out_edges(idx, 1) = e.second;
-        idx++;
-    }
-
-    return List::create(
-        Named("vertices") = out_vertices,
-        Named("triangles") = out_triangles,
-        Named("edges") = out_edges,
-        Named("n_vertices") = n_verts,
-        Named("n_triangles") = n_tri,
-        Named("n_edges") = static_cast<int>(edge_set.size()),
-        Named("n_input_points") = n_pts
-    );
+    List out = cdt_to_mesh_list(cdt);
+    out["n_input_points"] = n_pts;
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -314,7 +347,7 @@ List cpp_ruppert_refine(
         if (has_boundary) {
             cdt.insertEdges(constraint_edges);
         }
-        cdt.eraseOuterTrianglesAndHoles();
+        erase_outside_domain(cdt, has_boundary);
 
         const auto& tv = cdt.vertices;
         const auto& tris = cdt.triangles;
@@ -516,54 +549,12 @@ List cpp_ruppert_refine(
     if (!constraint_edges.empty()) {
         cdt_final.insertEdges(constraint_edges);
     }
-    cdt_final.eraseOuterTrianglesAndHoles();
+    erase_outside_domain(cdt_final, !constraint_edges.empty());
 
-    const auto& final_verts = cdt_final.vertices;
-    const auto& final_tris = cdt_final.triangles;
-
-    int n_verts = static_cast<int>(final_verts.size());
-    int n_tri = static_cast<int>(final_tris.size());
-
-    NumericMatrix out_vertices(n_verts, 2);
-    for (int i = 0; i < n_verts; i++) {
-        out_vertices(i, 0) = final_verts[i].x;
-        out_vertices(i, 1) = final_verts[i].y;
-    }
-
-    IntegerMatrix out_triangles(n_tri, 3);
-    for (int i = 0; i < n_tri; i++) {
-        out_triangles(i, 0) = static_cast<int>(final_tris[i].vertices[0]) + 1;
-        out_triangles(i, 1) = static_cast<int>(final_tris[i].vertices[1]) + 1;
-        out_triangles(i, 2) = static_cast<int>(final_tris[i].vertices[2]) + 1;
-    }
-
-    std::set<std::pair<int,int>> edge_set;
-    for (int i = 0; i < n_tri; i++) {
-        for (int j = 0; j < 3; j++) {
-            int v1 = out_triangles(i, j);
-            int v2 = out_triangles(i, (j + 1) % 3);
-            if (v1 > v2) std::swap(v1, v2);
-            edge_set.insert({v1, v2});
-        }
-    }
-    IntegerMatrix out_edges(edge_set.size(), 2);
-    int idx = 0;
-    for (const auto& e : edge_set) {
-        out_edges(idx, 0) = e.first;
-        out_edges(idx, 1) = e.second;
-        idx++;
-    }
-
-    return List::create(
-        Named("vertices") = out_vertices,
-        Named("triangles") = out_triangles,
-        Named("edges") = out_edges,
-        Named("n_vertices") = n_verts,
-        Named("n_triangles") = n_tri,
-        Named("n_edges") = static_cast<int>(edge_set.size()),
-        Named("n_input_points") = n_pts,
-        Named("n_steiner") = steiner_count
-    );
+    List out = cdt_to_mesh_list(cdt_final);
+    out["n_input_points"] = n_pts;
+    out["n_steiner"] = steiner_count;
+    return out;
 }
 
 // Compute FEM matrices (mass C and stiffness G) from a triangulation.

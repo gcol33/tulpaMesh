@@ -10,12 +10,18 @@
 #' @param boundary Optional boundary specification: a matrix of boundary
 #'   vertex coordinates (N x 2), an sf polygon, or NULL for convex hull.
 #' @param max_edge Maximum edge length. A single value or a vector of two
-#'   values `c(inner, outer)` where `inner` controls the study area and
-#'   `outer` controls the extension region.
+#'   values `c(inner, outer)` where `inner` sets the lattice spacing inside
+#'   the study area (the boundary, or the convex hull of `coords`) and
+#'   `outer` sets the lattice spacing and boundary segment length in the
+#'   extension region. A single value is used for both.
 #' @param cutoff Minimum distance between mesh vertices. Points closer than
 #'   this are merged. Default 0 (no merging).
-#' @param extend Numeric extension factor beyond the boundary. Default 0.1
-#'   (10% of domain diameter). Set to 0 for no extension.
+#' @param extend Width of the extension region around the convex hull of
+#'   `coords`, as a fraction of the domain diameter (the largest distance
+#'   between two points of `coords`). Default 0.1 (10% of domain diameter).
+#'   The extended boundary is the outward buffer of the convex hull, with
+#'   rounded corners. Set to 0 for no extension. Ignored when `boundary` is
+#'   supplied.
 #' @param min_angle Minimum angle (degrees) for Ruppert refinement. If
 #'   specified, Steiner points are inserted at circumcenters of triangles
 #'   with angles below this threshold. Theoretical maximum is ~20.7 degrees;
@@ -28,7 +34,8 @@
 #'
 #' @return A `tulpa_mesh` object with components:
 #'   \itemize{
-#'     \item `vertices`: N x 2 matrix of vertex coordinates
+#'     \item `vertices`: N x 2 matrix of vertex coordinates. Every vertex
+#'       belongs to at least one triangle.
 #'     \item `triangles`: M x 3 integer matrix of vertex indices (1-based)
 #'     \item `edges`: K x 2 integer matrix of edge vertex indices (1-based)
 #'     \item `n_vertices`: number of mesh vertices
@@ -75,12 +82,17 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
     if (is.na(input_crs)) input_crs <- NULL
   }
 
-  # Build boundary edges if provided
+  # Build boundary edges if provided. `inner_ring`/`inner_holes` describe the
+  # study area that receives `max_edge[1]` lattice points; `outer_ring` is the
+  # extended boundary whose ring outside the study area receives `max_edge[2]`.
   boundary_edges <- NULL
   all_points <- coord_mat
+  holes <- NULL
+  inner_ring <- NULL
+  outer_ring <- NULL
+  outer_me <- if (!is.null(max_edge)) max_edge[length(max_edge)] else Inf
 
   if (!is.null(boundary)) {
-    holes <- NULL
     if (inherits(boundary, c("sf", "sfc", "sfg"))) {
       sf_result <- sf_to_boundary(boundary)
       boundary <- sf_result$boundary
@@ -88,6 +100,8 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
     }
     boundary <- as.matrix(boundary)
     if (ncol(boundary) != 2) stop("boundary must have 2 columns (x, y)")
+    storage.mode(boundary) <- "double"
+    inner_ring <- boundary
 
     # Add boundary vertices to point set
     n_orig <- nrow(coord_mat)
@@ -109,37 +123,42 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
                                 make_edge_loop(hole_start, n_hole))
       }
     }
-  } else if (extend > 0) {
-    # Create convex hull boundary with extension
-    hull_idx <- grDevices::chull(coord_mat)
-    hull_pts <- coord_mat[hull_idx, , drop = FALSE]
-
-    # Extend outward
-    center <- colMeans(hull_pts)
-    hull_extended <- t(apply(hull_pts, 1, function(p) {
-      center + (1 + extend) * (p - center)
-    }))
-
-    n_orig <- nrow(coord_mat)
-    n_bnd <- nrow(hull_extended)
-    all_points <- rbind(coord_mat, hull_extended)
-
-    bnd_start <- n_orig + 1L
-    boundary_edges <- make_edge_loop(bnd_start, n_bnd)
+  } else {
+    hull_pts <- convex_hull_ring(coord_mat)
+    inner_ring <- hull_pts
+    diam <- sqrt(max(outer(hull_pts[, 1], hull_pts[, 1], "-")^2 +
+                       outer(hull_pts[, 2], hull_pts[, 2], "-")^2))
+    if (extend > 0 && diam > 0) {
+      # Extended boundary: every point within extend * diameter of the
+      # convex hull of the data (outward buffer with rounded corners)
+      outer_ring <- buffer_convex_ring(hull_pts, extend * diam, outer_me)
+      bnd_start <- nrow(coord_mat) + 1L
+      all_points <- rbind(coord_mat, outer_ring)
+      boundary_edges <- make_edge_loop(bnd_start, nrow(outer_ring))
+    }
   }
 
   # Add refinement points if max_edge is specified. Track the boundary +
-  # hole range so dedup never drops a constraint-edge endpoint — dropping
+  # hole range so dedup never drops a constraint-edge endpoint: dropping
   # one collapses the constraint loop and CDT's eraseOuterTrianglesAndHoles
   # then wipes every triangle as "outer".
   n_coord <- nrow(coord_mat)
   n_protected <- nrow(all_points)   # coords + boundary + holes (pre-hex)
   if (!is.null(max_edge)) {
-    me <- max_edge[1]
-    xr <- range(all_points[, 1])
-    yr <- range(all_points[, 2])
-    # Hexagonal lattice: produces more equilateral triangles than rectangular
-    grid_pts <- hex_lattice(xr[1], xr[2], yr[1], yr[2], spacing = me)
+    constraint_rings <- c(list(if (is.null(outer_ring)) inner_ring else outer_ring),
+                          holes)
+    # Hexagonal lattice: produces more equilateral triangles than rectangular.
+    # Lattice points are generated only where the mesh will have triangles.
+    grid_pts <- domain_lattice(inner_ring, holes = holes,
+                               spacing = max_edge[1],
+                               constraint_rings = constraint_rings)
+    if (!is.null(outer_ring)) {
+      grid_pts <- rbind(grid_pts,
+                        domain_lattice(outer_ring, holes = list(inner_ring),
+                                       spacing = outer_me,
+                                       constraint_rings = c(constraint_rings,
+                                                            list(inner_ring))))
+    }
     all_points <- rbind(all_points, grid_pts)
   }
 
@@ -198,6 +217,7 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
          "loop collapsed. Check the boundary, cutoff, and max_edge arguments.")
   }
 
+  result$n_input_points <- n_coord
   result <- structure(result, class = "tulpa_mesh")
   if (!is.null(input_crs)) result$crs <- input_crs
   result
@@ -511,6 +531,110 @@ hex_lattice <- function(x_min, x_max, y_min, y_max, spacing) {
     pts[[i]] <- cbind(xs, rep(ys[i], length(xs)))
   }
   do.call(rbind, pts)
+}
+
+# Convex hull of a point set as a counter-clockwise ring without repeated
+# vertices.
+convex_hull_ring <- function(points) {
+  ring <- points[rev(grDevices::chull(points)), , drop = FALSE]
+  if (nrow(ring) > 1L) {
+    nxt <- c(seq.int(2L, nrow(ring)), 1L)
+    ring <- ring[rowSums((ring - ring[nxt, , drop = FALSE])^2) > 0, ,
+                 drop = FALSE]
+  }
+  ring
+}
+
+# Outward buffer of a convex counter-clockwise ring by distance `d`: each
+# edge is shifted along its outward normal and each corner is replaced by a
+# circular arc of radius `d` around the hull vertex. Arcs use steps of at
+# most pi/8; arcs and straight edges are subdivided so that no boundary
+# segment is longer than `max_len`. Returns a counter-clockwise ring.
+buffer_convex_ring <- function(ring, d, max_len = Inf) {
+  n <- nrow(ring)
+  nxt <- c(seq.int(2L, n), 1L)
+  prv <- c(n, seq_len(n - 1L))
+  edge <- ring[nxt, , drop = FALSE] - ring
+  edge_len <- sqrt(rowSums(edge^2))
+  normal <- cbind(edge[, 2], -edge[, 1]) / edge_len  # outward for CCW
+
+  out <- vector("list", 2L * n)
+  for (i in seq_len(n)) {
+    n_in <- normal[prv[i], ]
+    n_out <- normal[i, ]
+    theta0 <- atan2(n_in[2], n_in[1])
+    turn <- atan2(n_in[1] * n_out[2] - n_in[2] * n_out[1],
+                  sum(n_in * n_out))
+    turn <- if (turn < -1e-9) turn + 2 * pi else max(turn, 0)
+    k <- max(1L, ceiling(turn / (pi / 8)), ceiling(turn * d / max_len))
+    theta <- theta0 + turn * seq(0, 1, length.out = k + 1L)
+    arc <- cbind(ring[i, 1] + d * cos(theta), ring[i, 2] + d * sin(theta))
+    if (turn == 0) arc <- arc[1L, , drop = FALSE]
+    out[[2L * i - 1L]] <- arc
+
+    m <- ceiling(edge_len[i] / max_len)
+    if (is.finite(m) && m > 1L) {
+      t <- seq_len(m - 1L) / m
+      a <- ring[i, ] + d * n_out
+      out[[2L * i]] <- cbind(a[1] + t * edge[i, 1], a[2] + t * edge[i, 2])
+    }
+  }
+  do.call(rbind, out)
+}
+
+# Even-odd point-in-polygon test, vectorised over points.
+points_in_polygon <- function(px, py, poly) {
+  poly <- as.matrix(poly)
+  n <- nrow(poly)
+  inside <- rep(FALSE, length(px))
+  for (i in seq_len(n)) {
+    j <- if (i == n) 1L else i + 1L
+    x0 <- poly[i, 1]; y0 <- poly[i, 2]
+    x1 <- poly[j, 1]; y1 <- poly[j, 2]
+    crosses <- (y0 <= py & y1 > py) | (y1 <= py & y0 > py)
+    x_cross <- x0 + (py - y0) / (y1 - y0) * (x1 - x0)
+    flip <- crosses & px < x_cross
+    inside[flip] <- !inside[flip]
+  }
+  inside
+}
+
+# Distance from each point to the nearest edge of a closed ring.
+points_ring_distance <- function(px, py, ring) {
+  ring <- as.matrix(ring)
+  n <- nrow(ring)
+  dmin <- rep(Inf, length(px))
+  for (i in seq_len(n)) {
+    j <- if (i == n) 1L else i + 1L
+    ex <- ring[j, 1] - ring[i, 1]
+    ey <- ring[j, 2] - ring[i, 2]
+    len2 <- ex^2 + ey^2
+    t <- if (len2 > 0) ((px - ring[i, 1]) * ex + (py - ring[i, 2]) * ey) / len2 else 0
+    t <- pmin(pmax(t, 0), 1)
+    dmin <- pmin(dmin, sqrt((px - ring[i, 1] - t * ex)^2 +
+                              (py - ring[i, 2] - t * ey)^2))
+  }
+  dmin
+}
+
+# Hexagonal lattice with the given spacing, restricted to the region inside
+# `ring` and outside every ring in `holes`. Points closer than half a spacing
+# to any ring in `constraint_rings` are dropped so lattice points do not form
+# slivers against constraint edges.
+domain_lattice <- function(ring, holes = NULL, spacing, constraint_rings = list()) {
+  ring <- as.matrix(ring)
+  pts <- hex_lattice(min(ring[, 1]), max(ring[, 1]),
+                     min(ring[, 2]), max(ring[, 2]), spacing = spacing)
+  keep <- points_in_polygon(pts[, 1], pts[, 2], ring)
+  for (h in holes) {
+    keep <- keep & !points_in_polygon(pts[, 1], pts[, 2], h)
+  }
+  for (r in constraint_rings) {
+    if (!any(keep)) break
+    keep[keep] <- points_ring_distance(pts[keep, 1], pts[keep, 2], r) >=
+      spacing / 2
+  }
+  pts[keep, , drop = FALSE]
 }
 
 

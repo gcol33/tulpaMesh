@@ -120,9 +120,10 @@ coords <- cbind(runif(200), runif(200))
 mesh <- tulpa_mesh(coords)
 mesh
 #> tulpa_mesh:
-#>   Vertices:   212 
-#>   Triangles:  410 
-#>   Edges:      621
+#>   Vertices:   236 
+#>   Triangles:  434 
+#>   Edges:      669 
+#>   ( 200  input + 36  generated)
 ```
 
 Without further arguments the mesh is the Delaunay triangulation of the
@@ -134,7 +135,7 @@ on a hexagonal lattice so that no edge exceeds the given length, and
 mesh <- tulpa_mesh(coords, max_edge = 0.1)
 fem <- fem_matrices(mesh, obs_coords = coords)
 dim(fem$A)
-#> [1] 200 305
+#> [1] 200 326
 ```
 
 The result contains the mass matrix `C`, the stiffness matrix `G` and,
@@ -189,9 +190,9 @@ largest error indicators.
 ## Documentation
 
 Start with [Quick
-Start](https://gillescolling.com/tulpaMesh/articles/tulpaMesh.html):
-one path from a coordinate matrix to the finite-element matrices, with
-mesh density, the formula interface and quality checks.
+Start](https://gillescolling.com/tulpaMesh/articles/tulpaMesh.html): one
+path from a coordinate matrix to the finite-element matrices, with mesh
+density, the formula interface and quality checks.
 
 - [Spatial
   Workflows](https://gillescolling.com/tulpaMesh/articles/workflows.html):

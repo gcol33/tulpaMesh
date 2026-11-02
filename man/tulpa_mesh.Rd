@@ -29,14 +29,20 @@ like \code{~ x + y} evaluated in \code{data}.}
 vertex coordinates (N x 2), an sf polygon, or NULL for convex hull.}
 
 \item{max_edge}{Maximum edge length. A single value or a vector of two
-values \code{c(inner, outer)} where \code{inner} controls the study area and
-\code{outer} controls the extension region.}
+values \code{c(inner, outer)} where \code{inner} sets the lattice spacing inside
+the study area (the boundary, or the convex hull of \code{coords}) and
+\code{outer} sets the lattice spacing and boundary segment length in the
+extension region. A single value is used for both.}
 
 \item{cutoff}{Minimum distance between mesh vertices. Points closer than
 this are merged. Default 0 (no merging).}
 
-\item{extend}{Numeric extension factor beyond the boundary. Default 0.1
-(10\% of domain diameter). Set to 0 for no extension.}
+\item{extend}{Width of the extension region around the convex hull of
+\code{coords}, as a fraction of the domain diameter (the largest distance
+between two points of \code{coords}). Default 0.1 (10\% of domain diameter).
+The extended boundary is the outward buffer of the convex hull, with
+rounded corners. Set to 0 for no extension. Ignored when \code{boundary} is
+supplied.}
 
 \item{min_angle}{Minimum angle (degrees) for Ruppert refinement. If
 specified, Steiner points are inserted at circumcenters of triangles
@@ -57,7 +63,8 @@ Ruppert refinement. Default 10000.}
 \value{
 A \code{tulpa_mesh} object with components:
 \itemize{
-\item \code{vertices}: N x 2 matrix of vertex coordinates
+\item \code{vertices}: N x 2 matrix of vertex coordinates. Every vertex
+belongs to at least one triangle.
 \item \code{triangles}: M x 3 integer matrix of vertex indices (1-based)
 \item \code{edges}: K x 2 integer matrix of edge vertex indices (1-based)
 \item \code{n_vertices}: number of mesh vertices
