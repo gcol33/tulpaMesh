@@ -15,7 +15,9 @@ fem_matrices(
 \arguments{
 \item{mesh}{A \code{tulpa_mesh} object.}
 
-\item{obs_coords}{Observation coordinates (N x 2 matrix). If NULL, the
+\item{obs_coords}{Observation coordinates (N x 2 matrix). For a spherical
+mesh, longitude and latitude in degrees or an N x 3 matrix of
+(x, y, z); for any other surface mesh, (x, y, z). If NULL, the
 projection matrix A is the identity (observations at mesh nodes). A row
 with a missing (\code{NA}) or infinite coordinate gets an all-zero row of A,
 with a warning.}

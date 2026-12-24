@@ -2,7 +2,10 @@
 #'
 #' Generic function to convert mesh objects from other packages into
 #' `tulpa_mesh` objects. Currently supports `fm_mesh_2d` objects from
-#' the fmesher package.
+#' the fmesher package, planar or on a surface. A spherical mesh (manifold
+#' `"S2"`) keeps its 3D vertices and gains the `lonlat` and `sphere`
+#' components of [tulpa_mesh_sphere()], with `subdivisions` set to `NA`; any
+#' other surface mesh (`"M2"`) keeps its 3D vertices.
 #'
 #' @param x Object to convert.
 #' @param ... Additional arguments (currently unused).
@@ -17,22 +20,18 @@ as_tulpa_mesh <- function(x, ...) {
 #' @rdname as_tulpa_mesh
 #' @export
 as_tulpa_mesh.fm_mesh_2d <- function(x, ...) {
-  verts <- x$loc[, 1:2, drop = FALSE]
-  tris <- x$graph$tv
-
-  # Build edge set from triangles
-  n_tri <- nrow(tris)
-  edge_set <- list()
-  for (t in seq_len(n_tri)) {
-    for (j in 1:3) {
-      v1 <- tris[t, j]
-      v2 <- tris[t, (j %% 3) + 1]
-      key <- paste(min(v1, v2), max(v1, v2))
-      edge_set[[key]] <- c(min(v1, v2), max(v1, v2))
-    }
+  # fmesher stores every location with three coordinates. A planar mesh
+  # ("R2") lies in z = 0; spherical ("S2") and general surface ("M2") meshes
+  # need all three.
+  loc <- x$loc
+  dimnames(loc) <- NULL
+  manifold <- x$manifold
+  if (is.null(manifold)) {
+    manifold <- if (ncol(loc) == 2 || all(loc[, 3] == 0)) "R2" else "M2"
   }
-  edges <- do.call(rbind, edge_set)
-  storage.mode(edges) <- "integer"
+  verts <- if (manifold == "R2") loc[, 1:2, drop = FALSE] else loc
+  tris <- x$graph$tv
+  edges <- triangle_edges(tris)
 
   result <- structure(
     list(
@@ -40,12 +39,17 @@ as_tulpa_mesh.fm_mesh_2d <- function(x, ...) {
       triangles = tris,
       edges = edges,
       n_vertices = nrow(verts),
-      n_triangles = n_tri,
+      n_triangles = nrow(tris),
       n_edges = nrow(edges),
       n_input_points = nrow(verts)
     ),
     class = "tulpa_mesh"
   )
+  if (manifold == "S2") {
+    radius <- mean(sqrt(rowSums(verts^2)))
+    result$lonlat <- xyz_to_lonlat(verts, radius)
+    result$sphere <- list(radius = radius, subdivisions = NA_integer_)
+  }
 
   # Propagate CRS from fmesher mesh
   if (!is.null(x$crs) && requireNamespace("sf", quietly = TRUE)) {

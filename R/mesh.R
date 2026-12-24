@@ -226,7 +226,9 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
 #' vertices to observation locations.
 #'
 #' @param mesh A `tulpa_mesh` object.
-#' @param obs_coords Observation coordinates (N x 2 matrix). If NULL, the
+#' @param obs_coords Observation coordinates (N x 2 matrix). For a spherical
+#'   mesh, longitude and latitude in degrees or an N x 3 matrix of
+#'   (x, y, z); for any other surface mesh, (x, y, z). If NULL, the
 #'   projection matrix A is the identity (observations at mesh nodes). A row
 #'   with a missing (`NA`) or infinite coordinate gets an all-zero row of A,
 #'   with a warning.
@@ -308,8 +310,12 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
     if (is_3d) {
       # For spherical meshes, convert lon/lat obs_coords to xyz if needed
       if (ncol(obs_coords) == 2) {
-        radius <- if (!is.null(mesh$sphere)) mesh$sphere$radius else 1
-        obs_coords <- lonlat_to_xyz(obs_coords, radius)
+        if (is.null(mesh$sphere)) {
+          stop("obs_coords must have 3 columns (x, y, z): the mesh is a ",
+               "surface in 3D but not a sphere, so longitude and latitude ",
+               "do not define a location on it")
+        }
+        obs_coords <- lonlat_to_xyz(obs_coords, mesh$sphere$radius)
       }
       locate <- cpp_projection_matrix_3d
     } else {

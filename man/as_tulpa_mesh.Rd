@@ -23,5 +23,8 @@ A \code{tulpa_mesh} object.
 \description{
 Generic function to convert mesh objects from other packages into
 \code{tulpa_mesh} objects. Currently supports \code{fm_mesh_2d} objects from
-the fmesher package.
+the fmesher package, planar or on a surface. A spherical mesh (manifold
+\code{"S2"}) keeps its 3D vertices and gains the \code{lonlat} and \code{sphere}
+components of \code{\link[=tulpa_mesh_sphere]{tulpa_mesh_sphere()}}, with \code{subdivisions} set to \code{NA}; any
+other surface mesh (\code{"M2"}) keeps its 3D vertices.
 }
