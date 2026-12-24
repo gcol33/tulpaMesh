@@ -221,3 +221,17 @@ test_that("missing sphere observation coordinates give an empty row of A", {
                  "1 of 3 rows")
   expect_equal(as.numeric(Matrix::rowSums(A)), c(1, 0, 1), tolerance = 1e-8)
 })
+
+test_that("sphere FEM matrices do not depend on the length unit", {
+  unit <- tulpa_mesh_sphere(subdivisions = 1)
+  obs <- cbind(lon = c(10, -60, 120), lat = c(20, -45, 70))
+  fem_unit <- fem_matrices(unit, obs_coords = obs)
+
+  for (radius in c(1e-9, 1e9)) {
+    mesh <- tulpa_mesh_sphere(subdivisions = 1, radius = radius)
+    fem <- fem_matrices(mesh, obs_coords = obs)
+    expect_equal(fem$C / radius^2, fem_unit$C, tolerance = 1e-10)
+    expect_equal(fem$G, fem_unit$G, tolerance = 1e-10)
+    expect_equal(fem$A, fem_unit$A, tolerance = 1e-8)
+  }
+})

@@ -95,7 +95,7 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
     result <- cpp_triangulate(
       points = all_points,
       edges_nullable = mesh_boundary_edges(current_tris),
-      min_dist_tolerance = 1e-10
+      min_dist_tolerance = bbox_diameter(all_points) * triangulate_rel_tol
     )
 
     current_verts <- result$vertices

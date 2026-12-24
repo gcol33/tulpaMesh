@@ -184,3 +184,80 @@ test_that("obs_coords rows with missing coordinates get an empty row of A", {
   expect_equal(sum(abs(A0)), 0)
   expect_no_warning(fem_matrices(mesh, obs_coords = obs[c(1, 3), ]))
 })
+
+test_that("FEM matrices do not depend on the length unit", {
+  set.seed(1)
+  p <- cbind(runif(30), runif(30))
+  mesh <- tulpa_mesh(p)
+  obs <- cbind(runif(40), runif(40))
+  kappa <- seq(1, 2, length.out = mesh$n_vertices)
+  tau <- seq(2, 1, length.out = mesh$n_vertices)
+  fem <- fem_matrices(mesh, obs_coords = obs)
+  p2 <- fem_matrices_p2(mesh)
+  ns <- fem_matrices_nonstationary(mesh, kappa, tau)
+
+  for (s in c(1e-7, 1e-12, 1e7)) {
+    scaled <- mesh
+    scaled$vertices <- mesh$vertices * s
+
+    fem_s <- fem_matrices(scaled, obs_coords = obs * s)
+    expect_equal(fem_s$C / s^2, fem$C, tolerance = 1e-10)
+    expect_equal(fem_s$G, fem$G, tolerance = 1e-10)
+    expect_equal(fem_s$A, fem$A, tolerance = 1e-8)
+
+    par_s <- fem_matrices(scaled, parallel = TRUE)
+    expect_equal(par_s$C / s^2, fem$C, tolerance = 1e-10)
+    expect_equal(par_s$G, fem$G, tolerance = 1e-10)
+
+    p2_s <- fem_matrices_p2(scaled)
+    expect_equal(p2_s$C / s^2, p2$C, tolerance = 1e-10)
+    expect_equal(as.matrix(p2_s$G), as.matrix(p2$G), tolerance = 1e-10)
+
+    ns_s <- fem_matrices_nonstationary(scaled, kappa, tau)
+    expect_equal(ns_s$Ck / s^2, ns$Ck, tolerance = 1e-10)
+    expect_equal(ns_s$Gk, ns$Gk, tolerance = 1e-10)
+    expect_equal(ns_s$Ct / s^2, ns$Ct, tolerance = 1e-10)
+  }
+})
+
+test_that("tulpa_mesh does not depend on the length unit", {
+  set.seed(1)
+  p <- cbind(runif(30), runif(30))
+  bnd <- rbind(c(-0.2, -0.2), c(1.2, -0.2), c(1.2, 1.2), c(-0.2, 1.2))
+  # same triangles whatever their row order and starting vertex
+  canonical <- function(tri) {
+    tri <- t(apply(tri, 1, function(r) {
+      k <- which.min(r)
+      r[c(k, k %% 3 + 1, (k + 1) %% 3 + 1)]
+    }))
+    tri[order(tri[, 1], tri[, 2], tri[, 3]), , drop = FALSE]
+  }
+
+  # powers of two scale the coordinates without rounding
+  for (s in c(2^-23, 2^-40, 2^23)) {
+    cases <- list(
+      list(ref = tulpa_mesh(p), scaled = tulpa_mesh(p * s)),
+      list(ref = tulpa_mesh(p, min_angle = 25),
+           scaled = tulpa_mesh(p * s, min_angle = 25)),
+      list(ref = tulpa_mesh(p, max_edge = 0.2),
+           scaled = tulpa_mesh(p * s, max_edge = 0.2 * s)),
+      list(ref = tulpa_mesh(p, boundary = bnd, max_edge = 0.3, min_angle = 20),
+           scaled = tulpa_mesh(p * s, boundary = bnd * s, max_edge = 0.3 * s,
+                               min_angle = 20))
+    )
+    for (case in cases) {
+      expect_equal(case$scaled$vertices / s, case$ref$vertices,
+                   tolerance = 1e-12)
+      expect_identical(canonical(case$scaled$triangles),
+                       canonical(case$ref$triangles))
+    }
+  }
+
+  # a mesh in small units keeps all its mass and stiffness
+  small <- tulpa_mesh(p * 1e-7)
+  fem <- fem_matrices(small, lumped = TRUE)
+  ref <- fem_matrices(tulpa_mesh(p), lumped = TRUE)
+  expect_true(all(fem$va > 0))
+  expect_equal(length(fem$C@x), length(ref$C@x))
+  expect_equal(sum(fem$C) / 1e-14, sum(ref$C), tolerance = 1e-8)
+})

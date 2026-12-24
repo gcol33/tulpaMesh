@@ -181,28 +181,25 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
   all_points <- dedup$points
   boundary_edges <- dedup$boundary_edges
 
-  # Triangulate
+  # Triangulate. Distance tolerances are fractions of the domain diameter,
+  # so the mesh does not depend on the units of the coordinates.
   use_ruppert <- !is.null(min_angle) || !is.null(max_area)
+  diam <- bbox_diameter(all_points)
 
   if (use_ruppert) {
-    # Scale tolerance to mesh: 1e-4 of domain diameter
-    xr <- range(all_points[, 1]); yr <- range(all_points[, 2])
-    diam <- sqrt(diff(xr)^2 + diff(yr)^2)
-    dist_tol <- max(cutoff, diam * 1e-8, 1e-12)
-
     result <- cpp_ruppert_refine(
       points = all_points,
       edges_nullable = boundary_edges,
       min_angle_deg = if (!is.null(min_angle)) min_angle else 0,
       max_area = if (!is.null(max_area)) max_area else 0,
       max_steiner = as.integer(max_steiner),
-      min_dist_tolerance = dist_tol
+      min_dist_tolerance = max(cutoff, diam * 1e-8)
     )
   } else {
     result <- cpp_triangulate(
       points = all_points,
       edges_nullable = boundary_edges,
-      min_dist_tolerance = max(cutoff, 1e-10)
+      min_dist_tolerance = max(cutoff, diam * triangulate_rel_tol)
     )
   }
 
@@ -373,6 +370,16 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
 
   result
 }
+
+# Diagonal of the bounding box of a planar point set: the length scale that
+# distance tolerances are measured against.
+bbox_diameter <- function(points) {
+  sqrt(diff(range(points[, 1]))^2 + diff(range(points[, 2]))^2)
+}
+
+# Distance, as a fraction of the domain diameter, below which the
+# triangulation treats a point as lying on a constraint edge.
+triangulate_rel_tol <- 1e-10
 
 # Area of every triangle of a planar (N x 2) or surface (N x 3) mesh, from
 # the cross product of two edge vectors.

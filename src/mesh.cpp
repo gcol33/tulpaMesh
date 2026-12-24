@@ -560,6 +560,52 @@ List cpp_ruppert_refine(
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Degenerate triangles.
+//
+// A triangle whose area is within rounding error of zero for its edge
+// lengths carries no usable gradient: the stiffness entries divide edge
+// products by the area. The test compares the area with the sum of the
+// squared edge lengths, so it is a property of the triangle's shape and does
+// not depend on the units of the coordinates.
+// ---------------------------------------------------------------------------
+constexpr double kDegenerateAreaRatio = 1e-15;
+
+static inline bool degenerate_triangle(double area, double edge_sq_sum) {
+    return !(area > kDegenerateAreaRatio * edge_sq_sum);
+}
+
+// Area of a planar triangle. Returns false when the triangle is degenerate.
+static inline bool triangle_area_2d(
+    double x0, double y0, double x1, double y1, double x2, double y2,
+    double& area
+) {
+    double ax = x1 - x0, ay = y1 - y0;
+    double bx = x2 - x0, by = y2 - y0;
+    double cx = x2 - x1, cy = y2 - y1;
+    area = 0.5 * std::abs(ax * by - bx * ay);
+    return !degenerate_triangle(
+        area, ax * ax + ay * ay + bx * bx + by * by + cx * cx + cy * cy);
+}
+
+// Area and metric tensor (g11 = e1.e1, g12 = e1.e2, g22 = e2.e2) of a surface
+// triangle spanned by the edge vectors e1 and e2 in 3D. Returns false when
+// the triangle is degenerate.
+static inline bool triangle_metric_3d(
+    const double e1[3], const double e2[3],
+    double& area, double& g11, double& g12, double& g22
+) {
+    double nx = e1[1] * e2[2] - e1[2] * e2[1];
+    double ny = e1[2] * e2[0] - e1[0] * e2[2];
+    double nz = e1[0] * e2[1] - e1[1] * e2[0];
+    area = 0.5 * std::sqrt(nx * nx + ny * ny + nz * nz);
+    g11 = e1[0] * e1[0] + e1[1] * e1[1] + e1[2] * e1[2];
+    g12 = e1[0] * e2[0] + e1[1] * e2[1] + e1[2] * e2[2];
+    g22 = e2[0] * e2[0] + e2[1] * e2[1] + e2[2] * e2[2];
+    // |e2 - e1|^2 = g11 + g22 - 2 g12
+    return !degenerate_triangle(area, 2.0 * (g11 + g22 - g12));
+}
+
 // Compute FEM matrices (mass C and stiffness G) from a triangulation.
 // Uses linear (P1) basis functions on triangles.
 // Returns sparse matrices in triplet format (i, j, x) for conversion to dgCMatrix.
@@ -584,9 +630,8 @@ List cpp_fem_matrices(NumericMatrix vertices, IntegerMatrix triangles) {
         double x1 = vertices(v1, 0), y1 = vertices(v1, 1);
         double x2 = vertices(v2, 0), y2 = vertices(v2, 1);
 
-        // Triangle area (signed, take absolute)
-        double area = 0.5 * std::abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0));
-        if (area < 1e-15) continue;  // degenerate triangle
+        double area;
+        if (!triangle_area_2d(x0, y0, x1, y1, x2, y2, area)) continue;
 
         // --- Mass matrix C (lumped diagonal: area/3 per vertex) ---
         // Consistent mass: C_ij = area/12 for i!=j, area/6 for i==j
@@ -667,8 +712,8 @@ struct FemWorker : public RcppParallel::Worker {
             double x1 = vertices(v1, 0), y1 = vertices(v1, 1);
             double x2 = vertices(v2, 0), y2 = vertices(v2, 1);
 
-            double area = 0.5 * std::abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0));
-            if (area < 1e-15) continue;
+            double area;
+            if (!triangle_area_2d(x0, y0, x1, y1, x2, y2, area)) continue;
 
             int tri_verts[3] = {v0, v1, v2};
 
@@ -776,18 +821,17 @@ List cpp_fem_matrices_p2(
         double x1 = vertices(v1, 0), y1 = vertices(v1, 1);
         double x2 = vertices(v2, 0), y2 = vertices(v2, 1);
 
-        double area = 0.5 * std::abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0));
-        if (area < 1e-15) continue;
+        double area;
+        if (!triangle_area_2d(x0, y0, x1, y1, x2, y2, area)) continue;
 
         // --- Mass matrix ---
         double mass_scale = area / 180.0;
         for (int i = 0; i < 6; i++) {
             for (int j = 0; j < 6; j++) {
-                double val = M_ref[i][j] * mass_scale;
-                if (std::abs(val) > 1e-20) {
+                if (M_ref[i][j] != 0.0) {
                     C_i.push_back(nodes[i]);
                     C_j.push_back(nodes[j]);
-                    C_x.push_back(val);
+                    C_x.push_back(M_ref[i][j] * mass_scale);
                 }
             }
         }
@@ -809,7 +853,6 @@ List cpp_fem_matrices_p2(
         double J11 = x1 - x0, J12 = x2 - x0;
         double J21 = y1 - y0, J22 = y2 - y0;
         double detJ = J11 * J22 - J12 * J21;
-        if (std::abs(detJ) < 1e-15) continue;
 
         // Inverse transpose of Jacobian (for gradient transformation)
         double invJt11 =  J22 / detJ, invJt12 = -J21 / detJ;
@@ -930,8 +973,8 @@ List cpp_fem_matrices_nonstationary(
         double x1 = vertices(v1, 0), y1 = vertices(v1, 1);
         double x2 = vertices(v2, 0), y2 = vertices(v2, 1);
 
-        double area = 0.5 * std::abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0));
-        if (area < 1e-15) continue;
+        double area;
+        if (!triangle_area_2d(x0, y0, x1, y1, x2, y2, area)) continue;
 
         int tri_verts[3] = {v0, v1, v2};
 
@@ -1016,8 +1059,9 @@ static inline BaryResult barycentric(
     double x2, double y2
 ) {
     BaryResult r{false, 0.0, 0.0, 0.0};
+    double area;
+    if (!triangle_area_2d(x0, y0, x1, y1, x2, y2, area)) return r;
     double denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-    if (std::abs(denom) < 1e-15) return r;
 
     r.l0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / denom;
     r.l1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / denom;
@@ -1336,18 +1380,11 @@ List cpp_fem_matrices_3d(NumericMatrix vertices, IntegerMatrix triangles) {
         double x1 = vertices(v1, 0), y1 = vertices(v1, 1), z1 = vertices(v1, 2);
         double x2 = vertices(v2, 0), y2 = vertices(v2, 1), z2 = vertices(v2, 2);
 
-        // Edge vectors
-        double e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
-        double e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
-
-        // Cross product = normal * 2 * area
-        double nx = e1y * e2z - e1z * e2y;
-        double ny = e1z * e2x - e1x * e2z;
-        double nz = e1x * e2y - e1y * e2x;
-
-        double area2 = std::sqrt(nx * nx + ny * ny + nz * nz);
-        double area = area2 / 2.0;
-        if (area < 1e-15) continue;
+        // Edge vectors, surface area and metric tensor of the triangle
+        double e1[3] = {x1 - x0, y1 - y0, z1 - z0};
+        double e2[3] = {x2 - x0, y2 - y0, z2 - z0};
+        double area, g11, g12, g22;
+        if (!triangle_metric_3d(e1, e2, area, g11, g12, g22)) continue;
 
         // --- Mass matrix C (consistent mass) ---
         int tri_verts[3] = {v0, v1, v2};
@@ -1365,11 +1402,8 @@ List cpp_fem_matrices_3d(NumericMatrix vertices, IntegerMatrix triangles) {
         // The metric tensor is:
         //   g11 = e1 . e1,  g12 = e1 . e2,  g22 = e2 . e2
         // The inverse metric times |det g|^{1/2} gives the stiffness.
-        double g11 = e1x * e1x + e1y * e1y + e1z * e1z;
-        double g12 = e1x * e2x + e1y * e2y + e1z * e2z;
-        double g22 = e2x * e2x + e2y * e2y + e2z * e2z;
-        double det_g = g11 * g22 - g12 * g12;
-        if (det_g < 1e-30) continue;
+        // det g = (2 * area)^2, taken from the cross-product area.
+        double det_g = 4.0 * area * area;
 
         // Inverse metric
         double inv_g11 = g22 / det_g;
@@ -1446,18 +1480,17 @@ List cpp_projection_matrix_3d(
             double x1 = vertices(v1, 0), y1 = vertices(v1, 1), z1 = vertices(v1, 2);
             double x2 = vertices(v2, 0), y2 = vertices(v2, 1), z2 = vertices(v2, 2);
 
-            double e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
-            double e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+            double e1[3] = {x1 - x0, y1 - y0, z1 - z0};
+            double e2[3] = {x2 - x0, y2 - y0, z2 - z0};
             double epx = px - x0, epy = py - y0, epz = pz - z0;
 
-            double d11 = e1x * e1x + e1y * e1y + e1z * e1z;
-            double d12 = e1x * e2x + e1y * e2y + e1z * e2z;
-            double d22 = e2x * e2x + e2y * e2y + e2z * e2z;
-            double dp1 = epx * e1x + epy * e1y + epz * e1z;
-            double dp2 = epx * e2x + epy * e2y + epz * e2z;
+            double area, d11, d12, d22;
+            if (!triangle_metric_3d(e1, e2, area, d11, d12, d22)) continue;
+            double dp1 = epx * e1[0] + epy * e1[1] + epz * e1[2];
+            double dp2 = epx * e2[0] + epy * e2[1] + epz * e2[2];
 
-            double denom = d11 * d22 - d12 * d12;
-            if (std::abs(denom) < 1e-30) continue;
+            // det of the metric = (2 * area)^2, from the cross-product area
+            double denom = 4.0 * area * area;
 
             double l1 = (d22 * dp1 - d12 * dp2) / denom;
             double l2 = (d11 * dp2 - d12 * dp1) / denom;
@@ -1471,9 +1504,9 @@ List cpp_projection_matrix_3d(
                 double sum = l0 + l1 + l2;
                 l0 /= sum; l1 /= sum; l2 /= sum;
 
-                double proj_x = x0 + l1 * e1x + l2 * e2x;
-                double proj_y = y0 + l1 * e1y + l2 * e2y;
-                double proj_z = z0 + l1 * e1z + l2 * e2z;
+                double proj_x = x0 + l1 * e1[0] + l2 * e2[0];
+                double proj_y = y0 + l1 * e1[1] + l2 * e2[1];
+                double proj_z = z0 + l1 * e1[2] + l2 * e2[2];
                 double d2 = (px - proj_x) * (px - proj_x) +
                             (py - proj_y) * (py - proj_y) +
                             (pz - proj_z) * (pz - proj_z);
