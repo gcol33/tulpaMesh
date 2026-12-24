@@ -37,3 +37,7 @@ cpp_projection_matrix_3d <- function(obs_coords, vertices, triangles) {
     .Call(`_tulpaMesh_cpp_projection_matrix_3d`, obs_coords, vertices, triangles)
 }
 
+cpp_sphere_insert <- function(vertices, triangles, points, merge_tol) {
+    .Call(`_tulpaMesh_cpp_sphere_insert`, vertices, triangles, points, merge_tol)
+}
+

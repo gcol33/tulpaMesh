@@ -127,6 +127,20 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// cpp_sphere_insert
+List cpp_sphere_insert(NumericMatrix vertices, IntegerMatrix triangles, NumericMatrix points, double merge_tol);
+RcppExport SEXP _tulpaMesh_cpp_sphere_insert(SEXP verticesSEXP, SEXP trianglesSEXP, SEXP pointsSEXP, SEXP merge_tolSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< NumericMatrix >::type vertices(verticesSEXP);
+    Rcpp::traits::input_parameter< IntegerMatrix >::type triangles(trianglesSEXP);
+    Rcpp::traits::input_parameter< NumericMatrix >::type points(pointsSEXP);
+    Rcpp::traits::input_parameter< double >::type merge_tol(merge_tolSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_sphere_insert(vertices, triangles, points, merge_tol));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_tulpaMesh_cpp_triangulate", (DL_FUNC) &_tulpaMesh_cpp_triangulate, 3},
@@ -138,6 +152,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_tulpaMesh_cpp_projection_matrix", (DL_FUNC) &_tulpaMesh_cpp_projection_matrix, 3},
     {"_tulpaMesh_cpp_fem_matrices_3d", (DL_FUNC) &_tulpaMesh_cpp_fem_matrices_3d, 2},
     {"_tulpaMesh_cpp_projection_matrix_3d", (DL_FUNC) &_tulpaMesh_cpp_projection_matrix_3d, 3},
+    {"_tulpaMesh_cpp_sphere_insert", (DL_FUNC) &_tulpaMesh_cpp_sphere_insert, 4},
     {NULL, NULL, 0}
 };
 

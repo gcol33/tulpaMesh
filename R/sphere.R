@@ -1,15 +1,19 @@
 #' Create a Triangular Mesh on the Sphere
 #'
 #' Generates a geodesic mesh on the unit sphere by recursive subdivision
-#' of an icosahedron. Optionally refines around data locations using
-#' stereographic projection and local Delaunay triangulation.
+#' of an icosahedron. Data locations can be added as mesh vertices; the
+#' mesh is then the spherical Delaunay triangulation of the icosahedral
+#' vertices and the data locations.
 #'
 #' @param subdivisions Number of recursive icosahedral subdivisions.
 #'   Each level quadruples the triangle count: 0 = 20 triangles,
 #'   1 = 80, 2 = 320, 3 = 1280, 4 = 5120, 5 = 20480. Default 3.
 #' @param coords Optional matrix of lon/lat coordinates (degrees) to
-#'   insert into the mesh. Points are projected to the sphere and added
-#'   as additional vertices via local re-triangulation.
+#'   insert into the mesh. Each point becomes a vertex: the triangle (or
+#'   edge) it falls on is split and the surrounding edges are flipped until
+#'   the triangulation is Delaunay again. A point that coincides with an
+#'   existing vertex (an icosahedral vertex or an earlier row of `coords`)
+#'   shares that vertex.
 #' @param radius Sphere radius. Default 1 (unit sphere). For Earth,
 #'   use 6371 (km).
 #'
@@ -23,9 +27,22 @@
 #'     \item `n_vertices`, `n_triangles`, `n_edges`: counts
 #'     \item `n_input_points`: number of original input points
 #'     \item `sphere`: list with `radius` and `subdivisions`
+#'     \item `coords_idx`: (only if `coords` is supplied) for each row of
+#'       `coords`, the index of its mesh vertex
 #'   }
+#'   The icosahedral vertices come first, followed by the vertices added
+#'   for `coords` in row order.
 #'
 #' @export
+#'
+#' @examples
+#' globe <- tulpa_mesh_sphere(subdivisions = 2)
+#' globe
+#'
+#' # Add observation sites as mesh vertices
+#' sites <- cbind(lon = c(16.4, -74.0, 151.2), lat = c(48.2, 40.7, -33.9))
+#' globe_sites <- tulpa_mesh_sphere(subdivisions = 2, coords = sites)
+#' globe_sites$lonlat[globe_sites$coords_idx, ]
 tulpa_mesh_sphere <- function(subdivisions = 3L, coords = NULL,
                               radius = 1.0) {
   subdivisions <- as.integer(subdivisions)
@@ -45,60 +62,56 @@ tulpa_mesh_sphere <- function(subdivisions = 3L, coords = NULL,
     tris <- sub$triangles
   }
 
-  # Scale to radius
-  verts <- verts * radius
+  storage.mode(tris) <- "integer"
 
-  # Insert data points if provided
+  # Insert data points on the unit sphere
   n_input <- nrow(verts)
+  coords_idx <- NULL
   if (!is.null(coords)) {
     coords <- as.matrix(coords)
     if (ncol(coords) != 2) {
       stop("coords must have 2 columns (longitude, latitude in degrees)")
     }
-    # Convert lon/lat to Cartesian
-    lon_rad <- coords[, 1] * pi / 180
-    lat_rad <- coords[, 2] * pi / 180
-    new_xyz <- cbind(
-      radius * cos(lat_rad) * cos(lon_rad),
-      radius * cos(lat_rad) * sin(lon_rad),
-      radius * sin(lat_rad)
+    if (!is.numeric(coords) || !all(is.finite(coords))) {
+      stop("coords must be finite numbers (longitude, latitude in degrees)")
+    }
+    inserted <- cpp_sphere_insert(
+      vertices = verts,
+      triangles = tris,
+      points = lonlat_to_xyz(coords),
+      merge_tol = sphere_merge_tol
     )
-    verts <- rbind(verts, new_xyz)
+    verts <- inserted$vertices
+    tris <- inserted$triangles
+    coords_idx <- inserted$index
     n_input <- nrow(coords)
   }
 
-  # Build edge set
-  n_tri <- nrow(tris)
-  edge_list <- list()
-  for (t in seq_len(n_tri)) {
-    for (j in 1:3) {
-      v1 <- tris[t, j]
-      v2 <- tris[t, (j %% 3) + 1]
-      key <- paste(min(v1, v2), max(v1, v2))
-      edge_list[[key]] <- c(min(v1, v2), max(v1, v2))
-    }
-  }
-  edges <- do.call(rbind, edge_list)
-  storage.mode(edges) <- "integer"
+  # Scale to radius
+  verts <- verts * radius
+  edges <- triangle_edges(tris)
 
-  # Compute lon/lat for all vertices
-  lonlat <- xyz_to_lonlat(verts, radius)
-
-  structure(
+  out <- structure(
     list(
       vertices = verts,
       triangles = tris,
       edges = edges,
-      lonlat = lonlat,
+      lonlat = xyz_to_lonlat(verts, radius),
       n_vertices = nrow(verts),
-      n_triangles = n_tri,
+      n_triangles = nrow(tris),
       n_edges = nrow(edges),
       n_input_points = n_input,
       sphere = list(radius = radius, subdivisions = subdivisions)
     ),
     class = "tulpa_mesh"
   )
+  if (!is.null(coords_idx)) out$coords_idx <- coords_idx
+  out
 }
+
+# Chord distance on the unit sphere below which an inserted point shares an
+# existing vertex (about 0.6 mm on Earth).
+sphere_merge_tol <- 1e-10
 
 #' @rdname tulpa_mesh
 #' @param x A `tulpa_mesh` object.
@@ -208,8 +221,18 @@ subdivide_sphere <- function(verts, tris) {
 }
 
 # ---------------------------------------------------------------------------
-# Cartesian to lon/lat conversion
+# Conversion between lon/lat (degrees) and Cartesian coordinates
 # ---------------------------------------------------------------------------
+lonlat_to_xyz <- function(lonlat, radius = 1) {
+  lon_rad <- lonlat[, 1] * pi / 180
+  lat_rad <- lonlat[, 2] * pi / 180
+  cbind(
+    radius * cos(lat_rad) * cos(lon_rad),
+    radius * cos(lat_rad) * sin(lon_rad),
+    radius * sin(lat_rad)
+  )
+}
+
 xyz_to_lonlat <- function(xyz, radius = 1) {
   x <- xyz[, 1] / radius
   y <- xyz[, 2] / radius

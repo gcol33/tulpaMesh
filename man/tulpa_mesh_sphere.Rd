@@ -12,8 +12,11 @@ Each level quadruples the triangle count: 0 = 20 triangles,
 1 = 80, 2 = 320, 3 = 1280, 4 = 5120, 5 = 20480. Default 3.}
 
 \item{coords}{Optional matrix of lon/lat coordinates (degrees) to
-insert into the mesh. Points are projected to the sphere and added
-as additional vertices via local re-triangulation.}
+insert into the mesh. Each point becomes a vertex: the triangle (or
+edge) it falls on is split and the surrounding edges are flipped until
+the triangulation is Delaunay again. A point that coincides with an
+existing vertex (an icosahedral vertex or an earlier row of \code{coords})
+shares that vertex.}
 
 \item{radius}{Sphere radius. Default 1 (unit sphere). For Earth,
 use 6371 (km).}
@@ -29,10 +32,24 @@ on the sphere surface
 \item \code{n_vertices}, \code{n_triangles}, \code{n_edges}: counts
 \item \code{n_input_points}: number of original input points
 \item \code{sphere}: list with \code{radius} and \code{subdivisions}
+\item \code{coords_idx}: (only if \code{coords} is supplied) for each row of
+\code{coords}, the index of its mesh vertex
 }
+The icosahedral vertices come first, followed by the vertices added
+for \code{coords} in row order.
 }
 \description{
 Generates a geodesic mesh on the unit sphere by recursive subdivision
-of an icosahedron. Optionally refines around data locations using
-stereographic projection and local Delaunay triangulation.
+of an icosahedron. Data locations can be added as mesh vertices; the
+mesh is then the spherical Delaunay triangulation of the icosahedral
+vertices and the data locations.
+}
+\examples{
+globe <- tulpa_mesh_sphere(subdivisions = 2)
+globe
+
+# Add observation sites as mesh vertices
+sites <- cbind(lon = c(16.4, -74.0, 151.2), lat = c(48.2, 40.7, -33.9))
+globe_sites <- tulpa_mesh_sphere(subdivisions = 2, coords = sites)
+globe_sites$lonlat[globe_sites$coords_idx, ]
 }

@@ -15,10 +15,13 @@
 #endif
 #include <vector>
 #include <cmath>
+#include <cstdint>
 #include <algorithm>
 #include <unordered_map>
+#include <set>
 #include <mutex>
 
+#include <utility>
 using namespace Rcpp;
 
 // Remove the triangles outside the meshed domain. With constraint edges the
@@ -1071,39 +1074,51 @@ struct TriLocator {
     }
 
     void build_adjacency() {
-        adj.assign(n_tri * 3, -1);
-
-        // Map each directed edge (v1, v2) to (triangle, local_edge_index)
-        // Edge k of triangle t is from tris[t, k] to tris[t, (k+1)%3]
-        std::unordered_map<int64_t, std::pair<int,int>> edge_map;
-
-        for (int t = 0; t < n_tri; t++) {
-            for (int k = 0; k < 3; k++) {
-                int v1 = tris(t, k);
-                int v2 = tris(t, (k + 1) % 3);
-                // Canonical edge key: smaller vertex first
-                int lo = std::min(v1, v2);
-                int hi = std::max(v1, v2);
-                int64_t key = static_cast<int64_t>(lo) * (n_verts + 1) + hi;
-
-                auto it = edge_map.find(key);
-                if (it != edge_map.end()) {
-                    int other_t = it->second.first;
-                    int other_k = it->second.second;
-                    adj[t * 3 + k] = other_t;
-                    adj[other_t * 3 + other_k] = t;
-                    edge_map.erase(it);
-                } else {
-                    edge_map[key] = {t, k};
-                }
-            }
-        }
+        adj = triangle_adjacency(n_tri, n_verts + 1,
+                                 [this](int t, int k) { return tris(t, k); });
     }
 
     void build_grid() {
         // Bounding box
         x_min = verts(0, 0); double x_max = x_min;
         y_min = verts(0, 1); double y_max = y_min;
+// ---------------------------------------------------------------------------
+// Triangle adjacency. Edge k of triangle t runs from its vertex k to its
+// vertex (k + 1) % 3. Returns adj with adj[3 * t + k] = the triangle on the
+// other side of edge k of triangle t, or -1 for a boundary edge.
+// `vertex_of(t, k)` gives vertex k of triangle t; vertex ids lie in
+// [0, id_bound).
+// ---------------------------------------------------------------------------
+template <class VertexOf>
+static std::vector<int> triangle_adjacency(int n_tri, int id_bound,
+                                           VertexOf vertex_of) {
+    std::vector<int> adj(static_cast<std::size_t>(n_tri) * 3, -1);
+
+    // Undirected edge -> (triangle, local edge) that is waiting for its twin
+    std::unordered_map<int64_t, std::pair<int,int>> open_edges;
+    for (int t = 0; t < n_tri; t++) {
+        for (int k = 0; k < 3; k++) {
+            int v1 = vertex_of(t, k);
+            int v2 = vertex_of(t, (k + 1) % 3);
+            int lo = std::min(v1, v2);
+            int hi = std::max(v1, v2);
+            int64_t key = static_cast<int64_t>(lo) * id_bound + hi;
+
+            auto it = open_edges.find(key);
+            if (it != open_edges.end()) {
+                int other_t = it->second.first;
+                int other_k = it->second.second;
+                adj[t * 3 + k] = other_t;
+                adj[other_t * 3 + other_k] = t;
+                open_edges.erase(it);
+            } else {
+                open_edges[key] = {t, k};
+            }
+        }
+    }
+    return adj;
+}
+
         for (int i = 1; i < n_verts; i++) {
             double x = verts(i, 0), y = verts(i, 1);
             if (x < x_min) x_min = x;
@@ -1498,5 +1513,300 @@ List cpp_projection_matrix_3d(
         Named("x") = wrap(A_x),
         Named("nrow") = n_obs,
         Named("ncol") = n_verts
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Delaunay point insertion on the unit sphere.
+//
+// The Delaunay triangulation of points on a sphere is their convex hull: a
+// triangle (a, b, c), counter-clockwise seen from outside, is Delaunay when
+// no other point lies on the outer side of the plane through a, b and c
+// (that side cuts the triangle's circumscribed cap out of the sphere). A new
+// point is located by walking over the triangulation, splits the triangle
+// (or the edge) it falls on, and the edges opposite to it are flipped until
+// every one passes that plane test (Lawson 1977; the same scheme as Renka's
+// STRIPACK, 1997).
+// ---------------------------------------------------------------------------
+namespace {
+
+struct Vec3 {
+    double x, y, z;
+};
+
+inline Vec3 operator-(const Vec3& a, const Vec3& b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+inline double dot(const Vec3& a, const Vec3& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+inline Vec3 cross(const Vec3& a, const Vec3& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+inline double triple(const Vec3& a, const Vec3& b, const Vec3& c) {
+    return dot(cross(a, b), c);
+}
+
+class SphereTriangulation {
+public:
+    std::vector<Vec3> pts;
+    std::vector<int> tri;  // 3 vertex ids per triangle, CCW seen from outside
+
+    SphereTriangulation(std::vector<Vec3> points, std::vector<int> triangles)
+        : pts(std::move(points)), tri(std::move(triangles)) {
+        // Orient every triangle counter-clockwise seen from outside
+        for (int t = 0; t < n_tri(); t++) {
+            if (triple(pts[tri[3 * t]], pts[tri[3 * t + 1]],
+                       pts[tri[3 * t + 2]]) < 0.0) {
+                std::swap(tri[3 * t + 1], tri[3 * t + 2]);
+            }
+        }
+        adj = triangle_adjacency(
+            n_tri(), static_cast<int>(pts.size()) + 1,
+            [this](int t, int k) { return tri[3 * t + k]; });
+        for (int a : adj) {
+            if (a < 0) stop("sphere mesh is not a closed surface");
+        }
+    }
+
+    int n_tri() const { return static_cast<int>(tri.size() / 3); }
+
+    // Insert point p (unit length). Returns the id of its vertex: a new
+    // vertex, or an existing one lying within `merge_tol` of p.
+    int insert(const Vec3& p, double merge_tol) {
+        int t = locate(p);
+        last_ = t;
+
+        for (int k = 0; k < 3; k++) {
+            int v = tri[3 * t + k];
+            Vec3 d = pts[v] - p;
+            if (dot(d, d) <= merge_tol * merge_tol) return v;
+        }
+
+        int edge = -1;
+        double lowest = kOnEdgeTol;
+        for (int k = 0; k < 3; k++) {
+            double h = edge_height(t, k, p);
+            if (h < lowest) { lowest = h; edge = k; }
+        }
+
+        int v = static_cast<int>(pts.size());
+        pts.push_back(p);
+        std::vector<int> pending;
+        if (edge >= 0) {
+            split_edge(t, edge, v, pending);
+        } else {
+            split_triangle(t, v, pending);
+        }
+        legalize(v, pending);
+        return v;
+    }
+
+private:
+    std::vector<int> adj;  // adj[3t + k]: triangle across edge (k, k + 1)
+    int last_ = 0;         // triangle of the previous insertion: walk start
+
+    // A point counts as inside a triangle down to this height below an edge
+    // plane, and as lying on an edge up to kOnEdgeTol above it (unit sphere).
+    static constexpr double kInsideTol = 1e-13;
+    static constexpr double kOnEdgeTol = 1e-11;
+    // An edge is flipped when the opposite vertex lies above the triangle's
+    // plane by more than this multiple of the rounding error of the test.
+    static constexpr double kFlipTol = 1e-14;
+
+    // Signed distance of p from the plane through the origin and edge k of
+    // triangle t; positive on the triangle's side.
+    double edge_height(int t, int k, const Vec3& p) const {
+        Vec3 n = cross(pts[tri[3 * t + k]], pts[tri[3 * t + (k + 1) % 3]]);
+        return dot(n, p) / std::sqrt(dot(n, n));
+    }
+
+    // Triangle containing p: walk from the previous insertion across the
+    // edge p lies furthest beyond; exhaustive search if the walk does not
+    // arrive.
+    int locate(const Vec3& p) const {
+        int t = last_;
+        const int max_steps = n_tri() + 8;
+        for (int step = 0; step < max_steps; step++) {
+            int worst = -1;
+            double worst_h = -kInsideTol;
+            for (int k = 0; k < 3; k++) {
+                double h = edge_height(t, k, p);
+                if (h < worst_h) { worst_h = h; worst = k; }
+            }
+            if (worst < 0) return t;
+            t = adj[3 * t + worst];
+        }
+        int best = 0;
+        double best_h = -2.0;
+        for (int s = 0; s < n_tri(); s++) {
+            double h = std::min({edge_height(s, 0, p), edge_height(s, 1, p),
+                                 edge_height(s, 2, p)});
+            if (h > best_h) { best_h = h; best = s; }
+        }
+        return best;
+    }
+
+    void set_triangle(int t, int v0, int v1, int v2, int a0, int a1, int a2) {
+        tri[3 * t] = v0; tri[3 * t + 1] = v1; tri[3 * t + 2] = v2;
+        adj[3 * t] = a0; adj[3 * t + 1] = a1; adj[3 * t + 2] = a2;
+    }
+
+    int new_triangle() {
+        tri.insert(tri.end(), 3, -1);
+        adj.insert(adj.end(), 3, -1);
+        return n_tri() - 1;
+    }
+
+    // Local index of the edge of triangle t that runs from vertex `from` to
+    // vertex `to`.
+    int edge_index(int t, int from, int to) const {
+        for (int k = 0; k < 3; k++) {
+            if (tri[3 * t + k] == from && tri[3 * t + (k + 1) % 3] == to) {
+                return k;
+            }
+        }
+        stop("inconsistent triangle adjacency in sphere mesh");
+        return -1;  // not reached
+    }
+
+    // Make `neighbour` the triangle across the edge from -> to of triangle t.
+    void relink(int t, int from, int to, int neighbour) {
+        adj[3 * t + edge_index(t, from, to)] = neighbour;
+    }
+
+    // Replace triangle t = (a, b, c) by (v, a, b), (v, b, c), (v, c, a).
+    void split_triangle(int t, int v, std::vector<int>& pending) {
+        int a = tri[3 * t], b = tri[3 * t + 1], c = tri[3 * t + 2];
+        int n_ab = adj[3 * t], n_bc = adj[3 * t + 1], n_ca = adj[3 * t + 2];
+        int t1 = new_triangle();
+        int t2 = new_triangle();
+        set_triangle(t,  v, a, b, t2, n_ab, t1);
+        set_triangle(t1, v, b, c, t,  n_bc, t2);
+        set_triangle(t2, v, c, a, t1, n_ca, t);
+        relink(n_bc, c, b, t1);
+        relink(n_ca, a, c, t2);
+        pending.insert(pending.end(), {t, t1, t2});
+    }
+
+    // v lies on edge e = (a, b) of triangle t = (a, b, c), shared with
+    // n = (b, a, d). Replace the two triangles by (v, b, c), (v, c, a),
+    // (v, d, b), (v, a, d).
+    void split_edge(int t, int e, int v, std::vector<int>& pending) {
+        int a = tri[3 * t + e];
+        int b = tri[3 * t + (e + 1) % 3];
+        int c = tri[3 * t + (e + 2) % 3];
+        int n = adj[3 * t + e];
+        int f = edge_index(n, b, a);
+        int d = tri[3 * n + (f + 2) % 3];
+        int n_bc = adj[3 * t + (e + 1) % 3], n_ca = adj[3 * t + (e + 2) % 3];
+        int n_ad = adj[3 * n + (f + 1) % 3], n_db = adj[3 * n + (f + 2) % 3];
+        int t2 = new_triangle();
+        int t4 = new_triangle();
+        set_triangle(t,  v, b, c, n,  n_bc, t2);
+        set_triangle(t2, v, c, a, t,  n_ca, t4);
+        set_triangle(n,  v, d, b, t4, n_db, t);
+        set_triangle(t4, v, a, d, t2, n_ad, n);
+        relink(n_ca, a, c, t2);
+        relink(n_ad, d, a, t4);
+        pending.insert(pending.end(), {t, t2, n, t4});
+    }
+
+    // True when the edge (u, w) shared by (p, u, w) and (w, u, d) has to be
+    // replaced by (p, d): d lies on the outer side of the plane through
+    // p, u, w, and both new triangles keep their orientation.
+    bool should_flip(const Vec3& p, const Vec3& u, const Vec3& w,
+                     const Vec3& d) const {
+        Vec3 pu = u - p, pw = w - p, pd = d - p;
+        double lu = std::sqrt(dot(pu, pu));
+        double lw = std::sqrt(dot(pw, pw));
+        double ld = std::sqrt(dot(pd, pd));
+        if (!(triple(pu, pw, pd) > kFlipTol * (lu * lw + lw * ld + ld * lu))) {
+            return false;
+        }
+        return triple(p, u, d) > 0.0 && triple(p, d, w) > 0.0;
+    }
+
+    // Restore the Delaunay property around the new vertex v. Every triangle
+    // in `pending` has v as its first vertex; the edge to test is the one
+    // opposite to v.
+    void legalize(int v, std::vector<int>& pending) {
+        const Vec3 p = pts[v];
+        long flips_left = 4L * n_tri() + 16;
+        while (!pending.empty() && flips_left > 0) {
+            int t = pending.back();
+            pending.pop_back();
+            int u = tri[3 * t + 1], w = tri[3 * t + 2];
+            int n = adj[3 * t + 1];
+            int f = edge_index(n, w, u);
+            int d = tri[3 * n + (f + 2) % 3];
+            if (!should_flip(p, pts[u], pts[w], pts[d])) continue;
+
+            int n_ud = adj[3 * n + (f + 1) % 3], n_dw = adj[3 * n + (f + 2) % 3];
+            int n_pu = adj[3 * t], n_wp = adj[3 * t + 2];
+            set_triangle(t, v, u, d, n_pu, n_ud, n);
+            set_triangle(n, v, d, w, t, n_dw, n_wp);
+            relink(n_ud, d, u, t);
+            relink(n_wp, v, w, n);
+            pending.push_back(t);
+            pending.push_back(n);
+            flips_left--;
+        }
+    }
+};
+
+}  // namespace
+
+// Insert `points` (rows of unit vectors) into the triangulation of the unit
+// sphere given by `vertices` and `triangles` (1-based). Returns the vertices
+// (existing ones first, in their order), the new triangles (1-based) and,
+// for every row of `points`, the 1-based index of its vertex. A point within
+// `merge_tol` (chord length) of a vertex takes that vertex.
+// [[Rcpp::export]]
+List cpp_sphere_insert(
+    NumericMatrix vertices,
+    IntegerMatrix triangles,
+    NumericMatrix points,
+    double merge_tol
+) {
+    int n_verts = vertices.nrow();
+    int n_tri = triangles.nrow();
+    int n_pts = points.nrow();
+
+    std::vector<Vec3> pts(n_verts);
+    for (int i = 0; i < n_verts; i++) {
+        pts[i] = {vertices(i, 0), vertices(i, 1), vertices(i, 2)};
+    }
+    std::vector<int> tri(static_cast<std::size_t>(n_tri) * 3);
+    for (int t = 0; t < n_tri; t++) {
+        for (int k = 0; k < 3; k++) tri[3 * t + k] = triangles(t, k) - 1;
+    }
+
+    SphereTriangulation mesh(std::move(pts), std::move(tri));
+    IntegerVector index(n_pts);
+    for (int i = 0; i < n_pts; i++) {
+        if ((i & 1023) == 0) checkUserInterrupt();
+        Vec3 p = {points(i, 0), points(i, 1), points(i, 2)};
+        index[i] = mesh.insert(p, merge_tol) + 1;
+    }
+
+    int n_out = static_cast<int>(mesh.pts.size());
+    NumericMatrix out_vertices(n_out, 3);
+    for (int i = 0; i < n_out; i++) {
+        out_vertices(i, 0) = mesh.pts[i].x;
+        out_vertices(i, 1) = mesh.pts[i].y;
+        out_vertices(i, 2) = mesh.pts[i].z;
+    }
+    IntegerMatrix out_triangles(mesh.n_tri(), 3);
+    for (int t = 0; t < mesh.n_tri(); t++) {
+        for (int k = 0; k < 3; k++) {
+            out_triangles(t, k) = mesh.tri[3 * t + k] + 1;
+        }
+    }
+
+    return List::create(
+        Named("vertices") = out_vertices,
+        Named("triangles") = out_triangles,
+        Named("index") = index
     );
 }
