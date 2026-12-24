@@ -33,8 +33,8 @@ cpp_fem_matrices_3d <- function(vertices, triangles) {
     .Call(`_tulpaMesh_cpp_fem_matrices_3d`, vertices, triangles)
 }
 
-cpp_projection_matrix_3d <- function(obs_coords, vertices, triangles) {
-    .Call(`_tulpaMesh_cpp_projection_matrix_3d`, obs_coords, vertices, triangles)
+cpp_projection_matrix_3d <- function(obs_coords, vertices, triangles, radial) {
+    .Call(`_tulpaMesh_cpp_projection_matrix_3d`, obs_coords, vertices, triangles, radial)
 }
 
 cpp_sphere_insert <- function(vertices, triangles, points, merge_tol) {

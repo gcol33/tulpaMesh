@@ -16,6 +16,10 @@
 
 ## Changed behaviour
 
+* `fem_matrices()` warns when rows of `obs_coords` lie outside the mesh. They
+  still take the value of the nearest vertex; the new argument `outside`
+  accepts this (`"nearest"`) or gives them all-zero rows of `A` (`"zero"`, as
+  fmesher does), both without a warning.
 * `tulpa_mesh()` merges rows of `coords` at exactly the same location also
   with `cutoff = 0`, where it stopped with an error before.
 * `tulpa_mesh_1d(boundary = )` sets the mesh domain: the mesh has a knot at
@@ -30,6 +34,11 @@
 
 ## Bug fixes
 
+* `fem_matrices(obs_coords = )` on a spherical mesh places each location along
+  its ray from the centre, and on other surface meshes at the closest point.
+  Locations above an edge of the mesh were assigned to the nearest vertex
+  before: 12% of 4000 random directions with `subdivisions = 0`, 0.7% with
+  `subdivisions = 2`.
 * `tulpa_mesh_sphere(coords = )` triangulates the inserted points. They were
   added as vertices without a triangle, which made the lumped mass matrix
   singular.

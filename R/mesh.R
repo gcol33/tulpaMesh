@@ -249,7 +249,9 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
 #'   (x, y, z); for any other surface mesh, (x, y, z). If NULL, the
 #'   projection matrix A is the identity (observations at mesh nodes). A row
 #'   with a missing (`NA`) or infinite coordinate gets an all-zero row of A,
-#'   with a warning.
+#'   with a warning. A location near a surface mesh is moved onto it: along
+#'   the ray from the centre of a sphere, to the closest point of any other
+#'   surface.
 #' @param barrier Optional logical vector of length `n_triangles`. Triangles
 #'   marked `TRUE` are treated as physical barriers (coastlines, rivers):
 #'   their stiffness contributions are zeroed so the spatial field cannot
@@ -261,6 +263,11 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
 #'   C0 (vertex areas) in addition to the consistent mass matrix C. The
 #'   lumped mass inverse is trivial and needed for the SPDE Q-builder.
 #'   Default `FALSE`.
+#' @param outside Row of A for a location that lies outside the mesh (beyond
+#'   its boundary or in a hole): `"nearest"` gives weight 1 to the nearest
+#'   vertex, `"zero"` an all-zero row, as
+#'   [fmesher::fm_basis()] does. If not supplied, `"nearest"` is used and a
+#'   warning reports the number of such locations.
 #'
 #' @return A list with sparse matrices (dgCMatrix class from Matrix package):
 #'   \itemize{
@@ -275,7 +282,10 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
 #'
 #' @export
 fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
-                        parallel = FALSE, lumped = FALSE) {
+                        parallel = FALSE, lumped = FALSE,
+                        outside = c("nearest", "zero")) {
+  warn_outside <- missing(outside)
+  outside <- match.arg(outside)
   if (!inherits(mesh, "tulpa_mesh")) {
     stop("mesh must be a tulpa_mesh object")
   }
@@ -335,7 +345,9 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
         }
         obs_coords <- lonlat_to_xyz(obs_coords, mesh$sphere$radius)
       }
-      locate <- cpp_projection_matrix_3d
+      locate <- function(...) {
+        cpp_projection_matrix_3d(..., radial = !is.null(mesh$sphere))
+      }
     } else {
       locate <- cpp_projection_matrix
     }
@@ -354,8 +366,18 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
     }
     proj <- locate(obs_coords[located, , drop = FALSE], mesh$vertices,
                    mesh$triangles)
+    n_outside <- sum(proj$outside)
+    if (warn_outside && n_outside > 0) {
+      warning(sprintf(
+        paste0("%d of %d rows of obs_coords lie outside the mesh and take ",
+               "the value of the nearest vertex; set outside = \"nearest\" ",
+               "to accept this or outside = \"zero\" for all-zero rows of A"),
+        n_outside, n_obs
+      ), call. = FALSE)
+    }
+    keep <- outside == "nearest" | !proj$outside[proj$i + 1L]
     A <- Matrix::sparseMatrix(
-      i = located[proj$i + 1L], j = proj$j + 1L, x = proj$x,
+      i = located[proj$i[keep] + 1L], j = proj$j[keep] + 1L, x = proj$x[keep],
       dims = c(n_obs, proj$ncol), repr = "C"
     )
   } else {

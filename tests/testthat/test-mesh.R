@@ -192,7 +192,7 @@ test_that("FEM matrices do not depend on the length unit", {
   obs <- cbind(runif(40), runif(40))
   kappa <- seq(1, 2, length.out = mesh$n_vertices)
   tau <- seq(2, 1, length.out = mesh$n_vertices)
-  fem <- fem_matrices(mesh, obs_coords = obs)
+  fem <- fem_matrices(mesh, obs_coords = obs, outside = "nearest")
   p2 <- fem_matrices_p2(mesh)
   ns <- fem_matrices_nonstationary(mesh, kappa, tau)
 
@@ -200,7 +200,7 @@ test_that("FEM matrices do not depend on the length unit", {
     scaled <- mesh
     scaled$vertices <- mesh$vertices * s
 
-    fem_s <- fem_matrices(scaled, obs_coords = obs * s)
+    fem_s <- fem_matrices(scaled, obs_coords = obs * s, outside = "nearest")
     expect_equal(fem_s$C / s^2, fem$C, tolerance = 1e-10)
     expect_equal(fem_s$G, fem$G, tolerance = 1e-10)
     expect_equal(fem_s$A, fem$A, tolerance = 1e-8)
@@ -301,12 +301,13 @@ test_that("projection agrees with an exhaustive search over the mesh", {
   expect_gt(sum(outside), 50)
   expect_gt(sum(!outside), 50)
 
-  A <- fem_matrices(mesh, obs_coords = obs)$A
+  A <- fem_matrices(mesh, obs_coords = obs, outside = "nearest")$A
   expect_equal(as.matrix(A), reference, ignore_attr = TRUE, tolerance = 1e-7)
 
   # The row of a location does not depend on the locations before it
   shuffled <- sample(nrow(obs))
-  expect_identical(fem_matrices(mesh, obs_coords = obs[shuffled, ])$A,
+  expect_identical(fem_matrices(mesh, obs_coords = obs[shuffled, ],
+                                outside = "nearest")$A,
                    A[shuffled, ])
 })
 

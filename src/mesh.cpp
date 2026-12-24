@@ -1286,9 +1286,52 @@ static BoxTree vertex_tree(const NumericMatrix& vertices) {
     return BoxTree(std::move(boxes));
 }
 
-// Compute projection matrix A: maps mesh vertices to observation locations.
-// A location inside the mesh gets the barycentric weights of its triangle, a
-// location outside gets weight 1 on the nearest vertex.
+// Triplets of the projection matrix A, which maps mesh vertices to
+// observation locations. Rows of locations outside the mesh hold weight 1 on
+// the nearest vertex and are marked in `outside`.
+struct ProjectionTriplets {
+    std::vector<int> i, j;
+    std::vector<double> x;
+    LogicalVector outside;
+    int n_verts;
+
+    ProjectionTriplets(int n_obs, int n_vertices)
+        : outside(n_obs, false), n_verts(n_vertices) {}
+
+    // Barycentric weights l of the vertices (1-based) of triangle t
+    void add_inside(int obs, const IntegerMatrix& triangles, int t,
+                    const double l[3]) {
+        for (int k = 0; k < 3; k++) {
+            if (l[k] > 1e-15) add(obs, triangles(t, k) - 1, l[k]);
+        }
+    }
+
+    void add_outside(int obs, int nearest_vertex) {
+        outside[obs] = true;
+        add(obs, nearest_vertex, 1.0);
+    }
+
+    List to_list() const {
+        return List::create(
+            Named("i") = wrap(i),
+            Named("j") = wrap(j),
+            Named("x") = wrap(x),
+            Named("outside") = outside,
+            Named("nrow") = outside.size(),
+            Named("ncol") = n_verts
+        );
+    }
+
+private:
+    void add(int row, int col, double value) {
+        i.push_back(row);
+        j.push_back(col);
+        x.push_back(value);
+    }
+};
+
+// Projection matrix of a planar mesh: a location inside the mesh gets the
+// barycentric weights of its triangle.
 
 // [[Rcpp::export]]
 List cpp_projection_matrix(
@@ -1297,13 +1340,10 @@ List cpp_projection_matrix(
     IntegerMatrix triangles
 ) {
     int n_obs = obs_coords.nrow();
-    int n_verts = vertices.nrow();
 
     const BoxTree tri_tree = triangle_tree(vertices, triangles);
     const BoxTree vert_tree = vertex_tree(vertices);
-
-    std::vector<int> A_i, A_j;
-    std::vector<double> A_x;
+    ProjectionTriplets out(n_obs, vertices.nrow());
 
     for (int obs = 0; obs < n_obs; obs++) {
         double px = obs_coords(obs, 0);
@@ -1323,27 +1363,13 @@ List cpp_projection_matrix(
 
         if (t >= 0) {
             const double weight[3] = {br.l0, br.l1, br.l2};
-            for (int k = 0; k < 3; k++) {
-                if (weight[k] > 1e-15) {
-                    A_i.push_back(obs);
-                    A_j.push_back(triangles(t, k) - 1);
-                    A_x.push_back(weight[k]);
-                }
-            }
+            out.add_inside(obs, triangles, t, weight);
         } else {
-            A_i.push_back(obs);
-            A_j.push_back(vert_tree.nearest(px, py));
-            A_x.push_back(1.0);
+            out.add_outside(obs, vert_tree.nearest(px, py));
         }
     }
 
-    return List::create(
-        Named("i") = wrap(A_i),
-        Named("j") = wrap(A_j),
-        Named("x") = wrap(A_x),
-        Named("nrow") = n_obs,
-        Named("ncol") = n_verts
-    );
+    return out.to_list();
 }
 
 // ---------------------------------------------------------------------------
@@ -1432,109 +1458,212 @@ List cpp_fem_matrices_3d(NumericMatrix vertices, IntegerMatrix triangles) {
 }
 
 // ---------------------------------------------------------------------------
-// Projection matrix for 3D surface meshes (spherical meshes).
-// Uses 3D barycentric coordinates within each triangle's plane.
+// Projection matrix for 3D surface meshes.
+//
+// The flat triangles of a mesh do not contain the locations on the surface
+// they approximate, so a location is first moved onto the mesh:
+//   - sphere centred at the origin (`radial`): along its ray from the centre.
+//     The rays through the triangles of a closed mesh cover every direction.
+//   - any other surface: to the closest point of the mesh. A location counts
+//     as outside when that point lies on the boundary of the mesh and the
+//     location is not straight above a triangle.
 // ---------------------------------------------------------------------------
+namespace {
+
+inline double dot3(const double a[3], const double b[3]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+class SurfaceLocator {
+public:
+    struct Hit {
+        int triangle = -1;  // -1: outside the mesh
+        double l[3] = {0.0, 0.0, 0.0};
+    };
+
+    SurfaceLocator(const NumericMatrix& vertices, const IntegerMatrix& triangles)
+        : verts(vertices), tris(triangles),
+          adj(triangle_adjacency(
+              triangles.nrow(), vertices.nrow() + 1,
+              [&triangles](int t, int k) { return triangles(t, k); })),
+          on_boundary(vertices.nrow(), 0) {
+        for (int t = 0; t < tris.nrow(); t++) {
+            for (int k = 0; k < 3; k++) {
+                if (adj[3 * t + k] >= 0) continue;
+                on_boundary[tris(t, k) - 1] = 1;
+                on_boundary[tris(t, (k + 1) % 3) - 1] = 1;
+            }
+        }
+    }
+
+    // Triangle crossed by the ray from the origin through p. Of the
+    // triangles that accept the ray within the tolerance (neighbours along an
+    // edge), the one it lies deepest in is taken.
+    Hit along_ray(const double p[3]) const {
+        Hit best;
+        double best_depth = -kTol;
+        for (int t = 0; t < tris.nrow(); t++) {
+            Frame f;
+            if (!frame(t, f)) continue;
+            double n[3] = {f.e1[1] * f.e2[2] - f.e1[2] * f.e2[1],
+                           f.e1[2] * f.e2[0] - f.e1[0] * f.e2[2],
+                           f.e1[0] * f.e2[1] - f.e1[1] * f.e2[0]};
+            double height = dot3(n, f.v0), rise = dot3(n, p);
+            if (!(height * rise > 0.0)) continue;  // ray leaves the other way
+            double scale = height / rise;
+            double q[3] = {scale * p[0], scale * p[1], scale * p[2]};
+            double l[3];
+            plane_weights(f, q, l);
+            double depth = std::min({l[0], l[1], l[2]});
+            if (depth >= best_depth) {
+                best_depth = depth;
+                best.triangle = t;
+                std::copy(l, l + 3, best.l);
+            }
+        }
+        if (best.triangle >= 0) clamp(best.l);
+        return best;
+    }
+
+    // Triangle holding the point of the mesh closest to p.
+    Hit closest(const double p[3]) const {
+        Hit best;
+        double best_d = std::numeric_limits<double>::infinity();
+        bool outside = false;
+        for (int t = 0; t < tris.nrow(); t++) {
+            Frame f;
+            if (!frame(t, f)) continue;
+            double l[3];
+            plane_weights(f, p, l);
+            if (std::min({l[0], l[1], l[2]}) >= -kTol) {
+                clamp(l);
+                keep_closer(p, t, l, false, best, best_d, outside);
+                continue;
+            }
+            for (int k = 0; k < 3; k++) {
+                int next = (k + 1) % 3;
+                int a = tris(t, k) - 1, b = tris(t, next) - 1;
+                double ab[3], ap[3];
+                for (int c = 0; c < 3; c++) {
+                    ab[c] = verts(b, c) - verts(a, c);
+                    ap[c] = p[c] - verts(a, c);
+                }
+                double s = dot3(ap, ab) / dot3(ab, ab);
+                s = std::min(1.0, std::max(0.0, s));
+                double w[3] = {0.0, 0.0, 0.0};
+                w[k] = 1.0 - s;
+                w[next] = s;
+                bool boundary = s <= 0.0 ? on_boundary[a] != 0
+                              : s >= 1.0 ? on_boundary[b] != 0
+                              : adj[3 * t + k] < 0;
+                keep_closer(p, t, w, boundary, best, best_d, outside);
+            }
+        }
+        if (outside) best.triangle = -1;
+        return best;
+    }
+
+    int nearest_vertex(const double p[3]) const {
+        double best_d = std::numeric_limits<double>::infinity();
+        int best = 0;
+        for (int v = 0; v < verts.nrow(); v++) {
+            double d[3] = {p[0] - verts(v, 0), p[1] - verts(v, 1),
+                           p[2] - verts(v, 2)};
+            double d2 = dot3(d, d);
+            if (d2 < best_d) { best_d = d2; best = v; }
+        }
+        return best;
+    }
+
+private:
+    // Barycentric weights down to -kTol count as inside the triangle.
+    static constexpr double kTol = 1e-6;
+
+    const NumericMatrix& verts;
+    const IntegerMatrix& tris;
+    std::vector<int> adj;
+    std::vector<char> on_boundary;
+
+    struct Frame {
+        double v0[3], e1[3], e2[3];
+        double area, g11, g12, g22;
+    };
+
+    // False when the triangle is degenerate.
+    bool frame(int t, Frame& f) const {
+        for (int c = 0; c < 3; c++) {
+            f.v0[c] = verts(tris(t, 0) - 1, c);
+            f.e1[c] = verts(tris(t, 1) - 1, c) - f.v0[c];
+            f.e2[c] = verts(tris(t, 2) - 1, c) - f.v0[c];
+        }
+        return triangle_metric_3d(f.e1, f.e2, f.area, f.g11, f.g12, f.g22);
+    }
+
+    // Barycentric weights of the orthogonal projection of p onto the plane
+    // of the triangle. The determinant of the metric is (2 * area)^2.
+    static void plane_weights(const Frame& f, const double p[3], double l[3]) {
+        double d[3] = {p[0] - f.v0[0], p[1] - f.v0[1], p[2] - f.v0[2]};
+        double dp1 = dot3(d, f.e1), dp2 = dot3(d, f.e2);
+        double det = 4.0 * f.area * f.area;
+        l[1] = (f.g22 * dp1 - f.g12 * dp2) / det;
+        l[2] = (f.g11 * dp2 - f.g12 * dp1) / det;
+        l[0] = 1.0 - l[1] - l[2];
+    }
+
+    static void clamp(double l[3]) {
+        double sum = 0.0;
+        for (int k = 0; k < 3; k++) {
+            l[k] = std::max(0.0, l[k]);
+            sum += l[k];
+        }
+        for (int k = 0; k < 3; k++) l[k] /= sum;
+    }
+
+    // Replace `best` when the point of triangle t with weights l is closer
+    // to p.
+    void keep_closer(const double p[3], int t, const double l[3], bool boundary,
+                     Hit& best, double& best_d, bool& outside) const {
+        double d[3];
+        for (int c = 0; c < 3; c++) {
+            d[c] = p[c];
+            for (int k = 0; k < 3; k++) d[c] -= l[k] * verts(tris(t, k) - 1, c);
+        }
+        double d2 = dot3(d, d);
+        if (d2 < best_d) {
+            best_d = d2;
+            outside = boundary;
+            best.triangle = t;
+            std::copy(l, l + 3, best.l);
+        }
+    }
+};
+
+}  // namespace
 
 // [[Rcpp::export]]
 List cpp_projection_matrix_3d(
     NumericMatrix obs_coords,
     NumericMatrix vertices,
-    IntegerMatrix triangles
+    IntegerMatrix triangles,
+    bool radial
 ) {
     int n_obs = obs_coords.nrow();
-    int n_tri = triangles.nrow();
-    int n_verts = vertices.nrow();
-
-    std::vector<int> A_i, A_j;
-    std::vector<double> A_x;
+    const SurfaceLocator locator(vertices, triangles);
+    ProjectionTriplets out(n_obs, vertices.nrow());
 
     for (int obs = 0; obs < n_obs; obs++) {
-        double px = obs_coords(obs, 0);
-        double py = obs_coords(obs, 1);
-        double pz = obs_coords(obs, 2);
-
-        bool found = false;
-        double best_dist = 1e30;
-        double best_l0 = 0, best_l1 = 0, best_l2 = 0;
-        int best_v0 = 0, best_v1 = 0, best_v2 = 0;
-
-        for (int t = 0; t < n_tri; t++) {
-            int v0 = triangles(t, 0) - 1;
-            int v1 = triangles(t, 1) - 1;
-            int v2 = triangles(t, 2) - 1;
-
-            double x0 = vertices(v0, 0), y0 = vertices(v0, 1), z0 = vertices(v0, 2);
-            double x1 = vertices(v1, 0), y1 = vertices(v1, 1), z1 = vertices(v1, 2);
-            double x2 = vertices(v2, 0), y2 = vertices(v2, 1), z2 = vertices(v2, 2);
-
-            double e1[3] = {x1 - x0, y1 - y0, z1 - z0};
-            double e2[3] = {x2 - x0, y2 - y0, z2 - z0};
-            double epx = px - x0, epy = py - y0, epz = pz - z0;
-
-            double area, d11, d12, d22;
-            if (!triangle_metric_3d(e1, e2, area, d11, d12, d22)) continue;
-            double dp1 = epx * e1[0] + epy * e1[1] + epz * e1[2];
-            double dp2 = epx * e2[0] + epy * e2[1] + epz * e2[2];
-
-            // det of the metric = (2 * area)^2, from the cross-product area
-            double denom = 4.0 * area * area;
-
-            double l1 = (d22 * dp1 - d12 * dp2) / denom;
-            double l2 = (d11 * dp2 - d12 * dp1) / denom;
-            double l0 = 1.0 - l1 - l2;
-
-            constexpr double tol = -1e-6;
-            if (l0 >= tol && l1 >= tol && l2 >= tol) {
-                l0 = std::max(0.0, l0);
-                l1 = std::max(0.0, l1);
-                l2 = std::max(0.0, l2);
-                double sum = l0 + l1 + l2;
-                l0 /= sum; l1 /= sum; l2 /= sum;
-
-                double proj_x = x0 + l1 * e1[0] + l2 * e2[0];
-                double proj_y = y0 + l1 * e1[1] + l2 * e2[1];
-                double proj_z = z0 + l1 * e1[2] + l2 * e2[2];
-                double d2 = (px - proj_x) * (px - proj_x) +
-                            (py - proj_y) * (py - proj_y) +
-                            (pz - proj_z) * (pz - proj_z);
-
-                if (d2 < best_dist) {
-                    best_dist = d2;
-                    best_l0 = l0; best_l1 = l1; best_l2 = l2;
-                    best_v0 = v0; best_v1 = v1; best_v2 = v2;
-                    found = true;
-                }
-            }
-        }
-
-        if (found) {
-            if (best_l0 > 1e-15) { A_i.push_back(obs); A_j.push_back(best_v0); A_x.push_back(best_l0); }
-            if (best_l1 > 1e-15) { A_i.push_back(obs); A_j.push_back(best_v1); A_x.push_back(best_l1); }
-            if (best_l2 > 1e-15) { A_i.push_back(obs); A_j.push_back(best_v2); A_x.push_back(best_l2); }
+        const double p[3] = {obs_coords(obs, 0), obs_coords(obs, 1),
+                             obs_coords(obs, 2)};
+        const SurfaceLocator::Hit hit =
+            radial ? locator.along_ray(p) : locator.closest(p);
+        if (hit.triangle >= 0) {
+            out.add_inside(obs, triangles, hit.triangle, hit.l);
         } else {
-            double min_dist = 1e30;
-            int nearest = 0;
-            for (int v = 0; v < n_verts; v++) {
-                double dx = px - vertices(v, 0);
-                double dy = py - vertices(v, 1);
-                double dz = pz - vertices(v, 2);
-                double d = dx * dx + dy * dy + dz * dz;
-                if (d < min_dist) { min_dist = d; nearest = v; }
-            }
-            A_i.push_back(obs);
-            A_j.push_back(nearest);
-            A_x.push_back(1.0);
+            out.add_outside(obs, locator.nearest_vertex(p));
         }
     }
 
-    return List::create(
-        Named("i") = wrap(A_i),
-        Named("j") = wrap(A_j),
-        Named("x") = wrap(A_x),
-        Named("nrow") = n_obs,
-        Named("ncol") = n_verts
-    );
+    return out.to_list();
 }
 
 // ---------------------------------------------------------------------------

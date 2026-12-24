@@ -115,15 +115,16 @@ BEGIN_RCPP
 END_RCPP
 }
 // cpp_projection_matrix_3d
-List cpp_projection_matrix_3d(NumericMatrix obs_coords, NumericMatrix vertices, IntegerMatrix triangles);
-RcppExport SEXP _tulpaMesh_cpp_projection_matrix_3d(SEXP obs_coordsSEXP, SEXP verticesSEXP, SEXP trianglesSEXP) {
+List cpp_projection_matrix_3d(NumericMatrix obs_coords, NumericMatrix vertices, IntegerMatrix triangles, bool radial);
+RcppExport SEXP _tulpaMesh_cpp_projection_matrix_3d(SEXP obs_coordsSEXP, SEXP verticesSEXP, SEXP trianglesSEXP, SEXP radialSEXP) {
 BEGIN_RCPP
     Rcpp::RObject rcpp_result_gen;
     Rcpp::RNGScope rcpp_rngScope_gen;
     Rcpp::traits::input_parameter< NumericMatrix >::type obs_coords(obs_coordsSEXP);
     Rcpp::traits::input_parameter< NumericMatrix >::type vertices(verticesSEXP);
     Rcpp::traits::input_parameter< IntegerMatrix >::type triangles(trianglesSEXP);
-    rcpp_result_gen = Rcpp::wrap(cpp_projection_matrix_3d(obs_coords, vertices, triangles));
+    Rcpp::traits::input_parameter< bool >::type radial(radialSEXP);
+    rcpp_result_gen = Rcpp::wrap(cpp_projection_matrix_3d(obs_coords, vertices, triangles, radial));
     return rcpp_result_gen;
 END_RCPP
 }
@@ -151,7 +152,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_tulpaMesh_cpp_fem_matrices_nonstationary", (DL_FUNC) &_tulpaMesh_cpp_fem_matrices_nonstationary, 4},
     {"_tulpaMesh_cpp_projection_matrix", (DL_FUNC) &_tulpaMesh_cpp_projection_matrix, 3},
     {"_tulpaMesh_cpp_fem_matrices_3d", (DL_FUNC) &_tulpaMesh_cpp_fem_matrices_3d, 2},
-    {"_tulpaMesh_cpp_projection_matrix_3d", (DL_FUNC) &_tulpaMesh_cpp_projection_matrix_3d, 3},
+    {"_tulpaMesh_cpp_projection_matrix_3d", (DL_FUNC) &_tulpaMesh_cpp_projection_matrix_3d, 4},
     {"_tulpaMesh_cpp_sphere_insert", (DL_FUNC) &_tulpaMesh_cpp_sphere_insert, 4},
     {NULL, NULL, 0}
 };

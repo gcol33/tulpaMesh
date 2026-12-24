@@ -9,7 +9,8 @@ fem_matrices(
   obs_coords = NULL,
   barrier = NULL,
   parallel = FALSE,
-  lumped = FALSE
+  lumped = FALSE,
+  outside = c("nearest", "zero")
 )
 }
 \arguments{
@@ -20,7 +21,9 @@ mesh, longitude and latitude in degrees or an N x 3 matrix of
 (x, y, z); for any other surface mesh, (x, y, z). If NULL, the
 projection matrix A is the identity (observations at mesh nodes). A row
 with a missing (\code{NA}) or infinite coordinate gets an all-zero row of A,
-with a warning.}
+with a warning. A location near a surface mesh is moved onto it: along
+the ray from the centre of a sphere, to the closest point of any other
+surface.}
 
 \item{barrier}{Optional logical vector of length \code{n_triangles}. Triangles
 marked \code{TRUE} are treated as physical barriers (coastlines, rivers):
@@ -35,6 +38,12 @@ Beneficial for meshes with >50K triangles. Default \code{FALSE}.}
 C0 (vertex areas) in addition to the consistent mass matrix C. The
 lumped mass inverse is trivial and needed for the SPDE Q-builder.
 Default \code{FALSE}.}
+
+\item{outside}{Row of A for a location that lies outside the mesh (beyond
+its boundary or in a hole): \code{"nearest"} gives weight 1 to the nearest
+vertex, \code{"zero"} an all-zero row, as
+\code{\link[fmesher:fm_basis]{fmesher::fm_basis()}} does. If not supplied, \code{"nearest"} is used and a
+warning reports the number of such locations.}
 }
 \value{
 A list with sparse matrices (dgCMatrix class from Matrix package):
