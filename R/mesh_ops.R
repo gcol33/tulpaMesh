@@ -85,6 +85,7 @@ subdivide_mesh <- function(mesh) {
     ),
     class = "tulpa_mesh"
   )
+  if (!is.null(mesh$coords_idx)) out$coords_idx <- mesh$coords_idx
   if (!is.null(mesh$crs)) out$crs <- mesh$crs
   out
 }
@@ -171,7 +172,8 @@ mesh_components <- function(mesh) {
 #'
 #' @return A new `tulpa_mesh` object containing only the selected
 #'   triangles and their vertices. An empty selection gives a mesh with
-#'   zero vertices, triangles and edges.
+#'   zero vertices, triangles and edges. If `mesh` has `coords_idx`, it is
+#'   renumbered, with `NA` for coordinates whose vertex is not selected.
 #'
 #' @export
 subset_mesh <- function(mesh, triangles) {
@@ -229,6 +231,10 @@ subset_mesh <- function(mesh, triangles) {
     out$lonlat <- mesh$lonlat[used_verts, , drop = FALSE]
   }
   if (!is.null(mesh$sphere)) out$sphere <- mesh$sphere
+  if (!is.null(mesh$coords_idx)) {
+    remap[remap == 0L] <- NA_integer_
+    out$coords_idx <- remap[mesh$coords_idx]
+  }
   if (!is.null(mesh$crs)) out$crs <- mesh$crs
   out
 }

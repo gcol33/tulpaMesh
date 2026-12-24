@@ -38,6 +38,7 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
 
   current_verts <- mesh$vertices
   current_tris <- mesh$triangles
+  coords_idx <- mesh$coords_idx
 
   for (iter in seq_len(max_iter)) {
     n_tri <- nrow(current_tris)
@@ -100,6 +101,7 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
 
     current_verts <- result$vertices
     current_tris <- result$triangles
+    if (!is.null(coords_idx)) coords_idx <- result$input_index[coords_idx]
   }
 
   # Build final mesh object
@@ -131,6 +133,7 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
     ),
     class = "tulpa_mesh"
   )
+  if (!is.null(coords_idx)) out$coords_idx <- coords_idx
   if (!is.null(mesh$crs)) out$crs <- mesh$crs
   out
 }

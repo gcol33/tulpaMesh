@@ -174,3 +174,27 @@ test_that("subset_mesh edges are the edges of the kept triangles", {
   expect_error(subset_mesh(mesh, c(1L, NA)), "NA")
   expect_error(subset_mesh(mesh, "a"), "integer or logical")
 })
+
+test_that("mesh operations keep coords_idx pointing at the input coordinates", {
+  set.seed(1)
+  coords <- cbind(runif(20), runif(20))
+  coords <- rbind(coords[3, ], coords)
+  mesh <- tulpa_mesh(coords)
+
+  sub <- subdivide_mesh(mesh)
+  expect_identical(sub$vertices[sub$coords_idx, ], coords)
+
+  ref <- refine_mesh(mesh, seq_len(mesh$n_triangles), fraction = 0.3)
+  expect_identical(ref$vertices[ref$coords_idx, ], coords)
+
+  part <- subset_mesh(mesh, 1:8)
+  found <- !is.na(part$coords_idx)
+  expect_equal(found, mesh$coords_idx %in% mesh$triangles[1:8, ])
+  expect_true(any(found) && !all(found))
+  expect_identical(part$vertices[part$coords_idx[found], , drop = FALSE],
+                   coords[found, , drop = FALSE])
+
+  globe <- tulpa_mesh_sphere(1, coords = cbind(c(10, 20), c(30, 40)))
+  cap <- subset_mesh(globe, rowSums(globe$triangles == globe$coords_idx[2]) > 0)
+  expect_equal(cap$lonlat[cap$coords_idx[2], ], c(20, 40), ignore_attr = TRUE)
+})

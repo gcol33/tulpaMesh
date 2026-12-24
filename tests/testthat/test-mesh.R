@@ -309,3 +309,34 @@ test_that("projection agrees with an exhaustive search over the mesh", {
   expect_identical(fem_matrices(mesh, obs_coords = obs[shuffled, ])$A,
                    A[shuffled, ])
 })
+
+test_that("coords_idx maps every input row to its vertex", {
+  set.seed(1)
+  coords <- cbind(runif(20), runif(20))
+  repeated <- rbind(coords[1, ], coords, coords[5:7, ])
+
+  mesh <- tulpa_mesh(repeated)
+  expect_length(mesh$coords_idx, nrow(repeated))
+  expect_identical(mesh$vertices[mesh$coords_idx, ], repeated)
+  expect_equal(mesh$coords_idx[22:24], mesh$coords_idx[6:8])
+  expect_equal(tulpa_mesh(coords)$coords_idx, 1:20)
+
+  refined <- tulpa_mesh(repeated, min_angle = 25)
+  expect_identical(refined$vertices[refined$coords_idx, ], repeated)
+
+  # Merged within cutoff, exact duplicates of a merged row included: every
+  # row lies within cutoff of its vertex
+  merged <- tulpa_mesh(repeated, cutoff = 0.15, max_edge = 0.3)
+  expect_lt(length(unique(merged$coords_idx)), 20)
+  offset <- merged$vertices[merged$coords_idx, ] - repeated
+  expect_lt(max(sqrt(rowSums(offset^2))), 0.15)
+  expect_equal(merged$coords_idx[22:24], merged$coords_idx[6:8])
+
+  # No vertex for a coordinate outside the boundary; a coordinate on a
+  # boundary vertex takes that vertex
+  square <- rbind(c(0, 0), c(1, 0), c(1, 1), c(0, 1))
+  mixed <- rbind(c(5, 5), coords, c(1, 1))
+  bounded <- tulpa_mesh(mixed, boundary = square)
+  expect_equal(is.na(bounded$coords_idx), c(TRUE, rep(FALSE, 21)))
+  expect_identical(bounded$vertices[bounded$coords_idx[-1], ], mixed[-1, ])
+})

@@ -15,7 +15,8 @@
 #'   `outer` sets the lattice spacing and boundary segment length in the
 #'   extension region. A single value is used for both.
 #' @param cutoff Minimum distance between mesh vertices. Points closer than
-#'   this are merged. Default 0 (no merging).
+#'   this are merged. Default 0: only points at exactly the same location
+#'   are merged.
 #' @param extend Width of the extension region around the convex hull of
 #'   `coords`, as a fraction of the domain diameter (the largest distance
 #'   between two points of `coords`). Default 0.1 (10% of domain diameter).
@@ -41,8 +42,14 @@
 #'     \item `n_vertices`: number of mesh vertices
 #'     \item `n_triangles`: number of triangles
 #'     \item `n_edges`: number of edges
-#'     \item `n_input_points`: number of original input points
+#'     \item `n_input_points`: number of original input points (rows of
+#'       `coords`)
+#'     \item `coords_idx`: for each row of `coords`, the index of its mesh
+#'       vertex. Rows merged into one vertex share its index; a row outside
+#'       `boundary` has no vertex and gets `NA`.
 #'   }
+#'   Merged and dropped rows shift the numbering, so vertex `i` is not
+#'   row `i` of `coords` in general: use `coords_idx` to match them.
 #'
 #' @export
 #'
@@ -214,6 +221,8 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
   }
 
   result$n_input_points <- n_coord
+  result$coords_idx <- result$input_index[dedup$index[seq_len(n_coord)]]
+  result$input_index <- NULL
   result <- structure(result, class = "tulpa_mesh")
   if (!is.null(input_crs)) result$crs <- input_crs
   result
@@ -494,8 +503,9 @@ ring_area <- function(ring) {
 #     `tol_hex` of any earlier kept point.
 # Iteration order is boundary -> coords -> hex so boundary always wins when
 # a coord and a boundary point coincide (the coord is dropped, the
-# constraint endpoint survives). Returns the dedupped points and the
-# boundary_edges with indices remapped to the new row positions.
+# constraint endpoint survives). Returns the dedupped points, the
+# boundary_edges with indices remapped to the new row positions, and `index`:
+# for each row of `points`, the row of the dedupped points that represents it.
 dedup_with_protected <- function(points, n_coord, n_protected,
                                  tol_coord, tol_hex, boundary_edges) {
   n <- nrow(points)
@@ -507,11 +517,14 @@ dedup_with_protected <- function(points, n_coord, n_protected,
   n_bnd <- length(boundary_idx)
   n_bnd_coord <- n_bnd + length(coord_idx)
 
-  keep <- rep(TRUE, n)
-  exact_dup <- duplicated(complex(real = points[order_idx, 1],
-                                  imaginary = points[order_idx, 2]))
-  exact_dup[seq_len(n_bnd)] <- FALSE  # protected: constraint endpoint
-  keep[order_idx[exact_dup]] <- FALSE
+  # rep_of[i]: the row that row i is merged into (itself when kept)
+  rep_of <- seq_len(n)
+  location <- complex(real = points[order_idx, 1],
+                      imaginary = points[order_idx, 2])
+  first <- match(location, location)
+  first[seq_len(n_bnd)] <- seq_len(n_bnd)  # protected: constraint endpoint
+  rep_of[order_idx] <- order_idx[first]
+  keep <- rep_of == seq_len(n)
 
   if (length(order_idx) >= 2L && (tol_coord > 0 || tol_hex > 0)) {
     for (k in seq.int(2L, length(order_idx))) {
@@ -524,20 +537,24 @@ dedup_with_protected <- function(points, n_coord, n_protected,
       if (!length(kept_earlier)) next
       diffs <- points[kept_earlier, , drop = FALSE] -
         matrix(points[i, ], nrow = length(kept_earlier), ncol = 2L, byrow = TRUE)
-      if (any(sqrt(rowSums(diffs^2)) < tol_i)) keep[i] <- FALSE
+      dist <- sqrt(rowSums(diffs^2))
+      if (min(dist) < tol_i) {
+        keep[i] <- FALSE
+        rep_of[i] <- kept_earlier[which.min(dist)]
+      }
     }
+    # An exact duplicate of a row that was itself merged follows it
+    rep_of <- rep_of[rep_of]
   }
 
-  if (!is.null(boundary_edges) && any(!keep)) {
-    remap <- cumsum(keep); remap[!keep] <- 0L
-    boundary_edges[, 1] <- remap[boundary_edges[, 1]]
-    boundary_edges[, 2] <- remap[boundary_edges[, 2]]
-    valid <- boundary_edges[, 1] > 0 & boundary_edges[, 2] > 0
-    boundary_edges <- boundary_edges[valid, , drop = FALSE]
+  index <- cumsum(keep)[rep_of]
+  if (!is.null(boundary_edges)) {
+    boundary_edges[] <- index[boundary_edges]
   }
 
   list(points = points[keep, , drop = FALSE],
-       boundary_edges = boundary_edges)
+       boundary_edges = boundary_edges,
+       index = index)
 }
 
 # Build an edge loop connecting consecutive 1-based vertex indices

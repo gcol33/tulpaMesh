@@ -44,8 +44,11 @@ static void erase_outside_domain(CDT::Triangulation<double>& cdt,
 // triangle references (points left outside the constraint loop, whose
 // triangles eraseOuterTrianglesAndHoles removed) are dropped and the
 // remaining vertices renumbered in their original order, so every returned
-// vertex carries mass in the FEM matrices.
-static List cdt_to_mesh_list(const CDT::Triangulation<double>& cdt) {
+// vertex carries mass in the FEM matrices. `input_index` gives, for each of
+// the first `n_input` triangulated points, its 1-based vertex index in the
+// mesh, or NA when it was dropped.
+static List cdt_to_mesh_list(const CDT::Triangulation<double>& cdt,
+                             int n_input) {
     const auto& tri_verts = cdt.vertices;
     const auto& triangles = cdt.triangles;
     const int n_all = static_cast<int>(tri_verts.size());
@@ -60,6 +63,11 @@ static List cdt_to_mesh_list(const CDT::Triangulation<double>& cdt) {
     int n_verts = 0;
     for (int i = 0; i < n_all; i++) {
         if (new_index[i] == 0) new_index[i] = n_verts++;
+    }
+
+    IntegerVector input_index(n_input);
+    for (int i = 0; i < n_input; i++) {
+        input_index[i] = new_index[i] < 0 ? NA_INTEGER : new_index[i] + 1;
     }
 
     NumericMatrix out_vertices(n_verts, 2);
@@ -101,7 +109,8 @@ static List cdt_to_mesh_list(const CDT::Triangulation<double>& cdt) {
         Named("edges") = out_edges,
         Named("n_vertices") = n_verts,
         Named("n_triangles") = n_tri,
-        Named("n_edges") = static_cast<int>(edge_set.size())
+        Named("n_edges") = static_cast<int>(edge_set.size()),
+        Named("input_index") = input_index
     );
 }
 
@@ -147,7 +156,7 @@ List cpp_triangulate(
     }
     erase_outside_domain(cdt, !constraint_edges.empty());
 
-    List out = cdt_to_mesh_list(cdt);
+    List out = cdt_to_mesh_list(cdt, n_pts);
     out["n_input_points"] = n_pts;
     return out;
 }
@@ -556,7 +565,7 @@ List cpp_ruppert_refine(
     }
     erase_outside_domain(cdt_final, !constraint_edges.empty());
 
-    List out = cdt_to_mesh_list(cdt_final);
+    List out = cdt_to_mesh_list(cdt_final, n_pts);
     out["n_input_points"] = n_pts;
     out["n_steiner"] = steiner_count;
     return out;

@@ -35,7 +35,8 @@ the study area (the boundary, or the convex hull of \code{coords}) and
 extension region. A single value is used for both.}
 
 \item{cutoff}{Minimum distance between mesh vertices. Points closer than
-this are merged. Default 0 (no merging).}
+this are merged. Default 0: only points at exactly the same location
+are merged.}
 
 \item{extend}{Width of the extension region around the convex hull of
 \code{coords}, as a fraction of the domain diameter (the largest distance
@@ -70,8 +71,14 @@ belongs to at least one triangle.
 \item \code{n_vertices}: number of mesh vertices
 \item \code{n_triangles}: number of triangles
 \item \code{n_edges}: number of edges
-\item \code{n_input_points}: number of original input points
+\item \code{n_input_points}: number of original input points (rows of
+\code{coords})
+\item \code{coords_idx}: for each row of \code{coords}, the index of its mesh
+vertex. Rows merged into one vertex share its index; a row outside
+\code{boundary} has no vertex and gets \code{NA}.
 }
+Merged and dropped rows shift the numbering, so vertex \code{i} is not
+row \code{i} of \code{coords} in general: use \code{coords_idx} to match them.
 
 The \code{tulpa_mesh} object \code{x}, returned invisibly.
 }
