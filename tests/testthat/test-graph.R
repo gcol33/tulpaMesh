@@ -96,3 +96,15 @@ test_that("snap_tolerance merges close endpoints", {
   # Should have 3 vertices (0,0), (1,0), (2,0) — not 4
   expect_equal(g$n_vertices, 3)
 })
+
+test_that("parts of an sf MULTILINESTRING stay separate lines", {
+  skip_if_not_installed("sf")
+
+  parts <- list(rbind(c(0, 0), c(1, 0)), rbind(c(5, 5), c(6, 5)))
+  g <- tulpa_mesh_graph(sf::st_sfc(sf::st_multilinestring(parts)))
+
+  expect_equal(g$n_segments, 2L)
+  # Total length is the sum of the two unit-length parts
+  expect_equal(sum(g$C), 2)
+  expect_equal(g$degree, rep(1L, 4))
+})
