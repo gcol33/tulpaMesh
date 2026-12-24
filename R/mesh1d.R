@@ -8,9 +8,10 @@
 #' @param knots Numeric vector of mesh knot locations (e.g., time points).
 #'   Will be sorted and deduplicated.
 #' @param boundary Two-element numeric vector `c(lower, upper)` defining
-#'   the mesh domain. Defaults to `range(knots)`.
-#' @param n_extend Number of extra knots to add beyond each boundary,
-#'   spaced at the median knot interval. Default 3.
+#'   the mesh domain. Defaults to `range(knots)`. The mesh has a knot at
+#'   each end of the domain; knots outside the domain are dropped.
+#' @param n_extend Number of extra knots to add beyond each end of the
+#'   domain, spaced at the median knot interval. Default 3.
 #'
 #' @return A `tulpa_mesh_1d` object with components:
 #'   \itemize{
@@ -23,20 +24,37 @@
 #'
 #' @export
 tulpa_mesh_1d <- function(knots, boundary = NULL, n_extend = 3L) {
-  knots <- sort(unique(as.numeric(knots)))
+  knots <- as.numeric(knots)
+  if (any(!is.finite(knots))) {
+    stop("knots must be finite numbers")
+  }
+  knots <- sort(unique(knots))
   if (length(knots) < 2) {
     stop("need at least 2 unique knot locations")
   }
 
-  # Extend beyond boundaries
+  # Mesh domain: a knot at each end, none outside
+  if (!is.null(boundary)) {
+    boundary <- as.numeric(boundary)
+    if (length(boundary) != 2 || any(!is.finite(boundary)) ||
+        boundary[1] >= boundary[2]) {
+      stop("boundary must be c(lower, upper) with finite lower < upper")
+    }
+    inside <- knots[knots >= boundary[1] & knots <= boundary[2]]
+    knots <- sort(unique(c(boundary, inside)))
+  }
+
+  # Extend beyond both ends of the domain
+  n_extend <- as.integer(n_extend)
+  if (is.na(n_extend) || n_extend < 0) {
+    stop("n_extend must be a non-negative integer")
+  }
   if (n_extend > 0) {
     h_med <- median(diff(knots))
-    if (is.null(boundary)) {
-      boundary <- range(knots)
-    }
-    ext_lo <- boundary[1] - seq(n_extend, 1) * h_med
-    ext_hi <- boundary[2] + seq(1, n_extend) * h_med
-    knots <- sort(unique(c(ext_lo, knots, ext_hi)))
+    lower <- knots[1]
+    upper <- knots[length(knots)]
+    knots <- c(lower - seq(n_extend, 1) * h_med, knots,
+               upper + seq(1, n_extend) * h_med)
   }
 
   n <- length(knots)

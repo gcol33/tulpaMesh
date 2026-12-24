@@ -75,3 +75,31 @@ test_that("matrices are tridiagonal", {
     }
   }
 })
+
+test_that("boundary sets the mesh domain", {
+  # a knot at each end of the domain, also without extension
+  m <- tulpa_mesh_1d(1:5, boundary = c(0, 10), n_extend = 0)
+  expect_equal(m$knots, c(0, 1, 2, 3, 4, 5, 10))
+  expect_equal(sum(m$C), 10, tolerance = 1e-12)
+
+  # extension knots continue from the ends of the domain
+  m <- tulpa_mesh_1d(1:5, boundary = c(0, 10), n_extend = 3)
+  expect_equal(m$knots, c(-3, -2, -1, 0, 1, 2, 3, 4, 5, 10, 11, 12, 13))
+
+  # knots outside the domain are dropped
+  m <- tulpa_mesh_1d(1:5, boundary = c(1.5, 4), n_extend = 0)
+  expect_equal(m$knots, c(1.5, 2, 3, 4))
+
+  # the default domain is the range of the knots
+  expect_equal(tulpa_mesh_1d(1:5, boundary = c(1, 5))$knots,
+               tulpa_mesh_1d(1:5)$knots)
+  expect_equal(tulpa_mesh_1d(1:5)$knots, as.numeric(-2:8))
+})
+
+test_that("tulpa_mesh_1d validates boundary and n_extend", {
+  expect_error(tulpa_mesh_1d(1:5, boundary = c(0, 1, 2)), "boundary")
+  expect_error(tulpa_mesh_1d(1:5, boundary = c(3, 3)), "boundary")
+  expect_error(tulpa_mesh_1d(1:5, boundary = c(NA, 3)), "boundary")
+  expect_error(tulpa_mesh_1d(1:5, n_extend = -1), "n_extend")
+  expect_error(tulpa_mesh_1d(c(1, NA, 3)), "finite")
+})

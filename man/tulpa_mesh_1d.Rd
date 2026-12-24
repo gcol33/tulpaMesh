@@ -14,10 +14,11 @@ tulpa_mesh_1d(knots, boundary = NULL, n_extend = 3L)
 Will be sorted and deduplicated.}
 
 \item{boundary}{Two-element numeric vector \code{c(lower, upper)} defining
-the mesh domain. Defaults to \code{range(knots)}.}
+the mesh domain. Defaults to \code{range(knots)}. The mesh has a knot at
+each end of the domain; knots outside the domain are dropped.}
 
-\item{n_extend}{Number of extra knots to add beyond each boundary,
-spaced at the median knot interval. Default 3.}
+\item{n_extend}{Number of extra knots to add beyond each end of the
+domain, spaced at the median knot interval. Default 3.}
 
 \item{x}{A \code{tulpa_mesh_1d} object.}
 
