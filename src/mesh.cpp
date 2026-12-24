@@ -16,6 +16,8 @@
 #include <vector>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <numeric>
 #include <algorithm>
 #include <set>
 #include <unordered_map>
@@ -1117,169 +1119,167 @@ static std::vector<int> triangle_adjacency(int n_tri, int id_bound,
 }
 
 // ---------------------------------------------------------------------------
-// Triangle adjacency + walk-based point location.
+// Bounding-box tree over planar items (triangles or points).
 //
-// Strategy:
-//   1. Build triangle adjacency: for each triangle, store its 3 neighbors
-//      (or -1 if boundary edge).
-//   2. Build a grid of triangle centroids for O(1) initial guess.
-//   3. For each query point: grid lookup → walk from initial triangle
-//      toward target by crossing the edge with the most negative
-//      barycentric coordinate. O(sqrt(n)) expected walk length.
-//   4. Remembered-edge: start the next query from the last found triangle
-//      (huge win for spatially clustered observation points).
+// Every node holds the box of its items; the two children split the items at
+// the median box centre along the longer side of the node's box. The tree is
+// balanced whatever the spacing of the mesh, so a query costs O(log n) for
+// graded, non-convex and disconnected meshes alike.
 // ---------------------------------------------------------------------------
+class BoxTree {
+public:
+    struct Box {
+        double lo[2], hi[2];
 
-struct TriLocator {
-    int n_tri, n_verts;
-    NumericMatrix verts;
-    IntegerMatrix tris;
+        bool contains(double px, double py) const {
+            return px >= lo[0] && px <= hi[0] && py >= lo[1] && py <= hi[1];
+        }
+        double sq_dist(double px, double py) const {
+            double dx = std::max({lo[0] - px, px - hi[0], 0.0});
+            double dy = std::max({lo[1] - py, py - hi[1], 0.0});
+            return dx * dx + dy * dy;
+        }
+        double centre(int axis) const { return lo[axis] + hi[axis]; }
+    };
 
-    // Adjacency: adj[t*3 + k] = neighbor triangle across edge k, or -1
-    std::vector<int> adj;
-
-    // Grid for initial guess
-    double x_min, y_min, cell_w, cell_h;
-    int nx, ny;
-    std::vector<int> grid_tri;  // one representative triangle per cell
-
-    // Remembered last triangle for sequential queries
-    mutable int last_tri;
-
-    TriLocator(NumericMatrix vertices, IntegerMatrix triangles)
-        : n_tri(triangles.nrow()), n_verts(vertices.nrow()),
-          verts(vertices), tris(triangles), last_tri(0)
-    {
-        build_adjacency();
-        build_grid();
+    explicit BoxTree(std::vector<Box> item_boxes) : boxes(std::move(item_boxes)) {
+        items.resize(boxes.size());
+        std::iota(items.begin(), items.end(), 0);
+        if (!items.empty()) build(0, static_cast<int>(items.size()));
     }
 
-    void build_adjacency() {
-        adj = triangle_adjacency(n_tri, n_verts + 1,
-                                 [this](int t, int k) { return tris(t, k); });
+    // First item whose box contains the point and for which hit(item) is
+    // true, or -1.
+    template <class Hit>
+    int find(double px, double py, Hit hit) const {
+        return nodes.empty() ? -1 : find_in(0, px, py, hit);
     }
 
-    void build_grid() {
-        // Bounding box
-        x_min = verts(0, 0); double x_max = x_min;
-        y_min = verts(0, 1); double y_max = y_min;
-        for (int i = 1; i < n_verts; i++) {
-            double x = verts(i, 0), y = verts(i, 1);
-            if (x < x_min) x_min = x;
-            if (x > x_max) x_max = x;
-            if (y < y_min) y_min = y;
-            if (y > y_max) y_max = y;
+    // Item with the smallest box distance to the point (lowest index on
+    // ties), or -1 for an empty tree.
+    int nearest(double px, double py) const {
+        int best = -1;
+        double best_d = std::numeric_limits<double>::infinity();
+        if (!nodes.empty()) nearest_in(0, px, py, best, best_d);
+        return best;
+    }
+
+private:
+    static constexpr int kLeafSize = 4;
+
+    struct Node {
+        Box box;
+        int begin, end;  // range of `items`
+        int right;       // right child, or -1 for a leaf; left is node + 1
+    };
+
+    std::vector<Box> boxes;
+    std::vector<int> items;
+    std::vector<Node> nodes;
+
+    int build(int begin, int end) {
+        Box box = boxes[items[begin]];
+        for (int i = begin + 1; i < end; i++) {
+            const Box& b = boxes[items[i]];
+            for (int k = 0; k < 2; k++) {
+                box.lo[k] = std::min(box.lo[k], b.lo[k]);
+                box.hi[k] = std::max(box.hi[k], b.hi[k]);
+            }
         }
-        double pad = 1e-10;
-        x_min -= pad; x_max += pad;
-        y_min -= pad; y_max += pad;
+        int id = static_cast<int>(nodes.size());
+        nodes.push_back({box, begin, end, -1});
+        if (end - begin <= kLeafSize) return id;
 
-        nx = std::max(1, std::min(1000, (int)std::sqrt((double)n_tri)));
-        ny = nx;
-        cell_w = (x_max - x_min) / nx;
-        cell_h = (y_max - y_min) / ny;
+        int axis = (box.hi[0] - box.lo[0] >= box.hi[1] - box.lo[1]) ? 0 : 1;
+        int mid = begin + (end - begin) / 2;
+        std::nth_element(
+            items.begin() + begin, items.begin() + mid, items.begin() + end,
+            [this, axis](int a, int b) {
+                double ca = boxes[a].centre(axis), cb = boxes[b].centre(axis);
+                return ca != cb ? ca < cb : a < b;
+            });
+        build(begin, mid);
+        int right = build(mid, end);
+        nodes[id].right = right;
+        return id;
+    }
 
-        // For each cell, store the triangle whose centroid is closest
-        grid_tri.assign(nx * ny, 0);
-
-        // Place each triangle's centroid into its grid cell
-        for (int t = 0; t < n_tri; t++) {
-            int v0 = tris(t, 0) - 1, v1 = tris(t, 1) - 1, v2 = tris(t, 2) - 1;
-            double cx = (verts(v0, 0) + verts(v1, 0) + verts(v2, 0)) / 3.0;
-            double cy = (verts(v0, 1) + verts(v1, 1) + verts(v2, 1)) / 3.0;
-            int ix = std::max(0, std::min(nx - 1, (int)((cx - x_min) / cell_w)));
-            int iy = std::max(0, std::min(ny - 1, (int)((cy - y_min) / cell_h)));
-            grid_tri[iy * nx + ix] = t;
+    template <class Hit>
+    int find_in(int id, double px, double py, Hit& hit) const {
+        const Node& node = nodes[id];
+        if (!node.box.contains(px, py)) return -1;
+        if (node.right < 0) {
+            for (int i = node.begin; i < node.end; i++) {
+                int item = items[i];
+                if (boxes[item].contains(px, py) && hit(item)) return item;
+            }
+            return -1;
         }
+        int found = find_in(id + 1, px, py, hit);
+        return found >= 0 ? found : find_in(node.right, px, py, hit);
+    }
 
-        // Fill empty cells with nearest non-empty cell's triangle
-        // (simple flood-fill would be better, but this works)
-        for (int iy = 0; iy < ny; iy++) {
-            for (int ix = 0; ix < nx; ix++) {
-                if (grid_tri[iy * nx + ix] == 0 && n_tri > 1) {
-                    // Find nearest non-default cell
-                    double best_d = 1e30;
-                    for (int t = 0; t < n_tri; t++) {
-                        int v0 = tris(t, 0) - 1, v1 = tris(t, 1) - 1, v2 = tris(t, 2) - 1;
-                        double cx = (verts(v0, 0) + verts(v1, 0) + verts(v2, 0)) / 3.0;
-                        double cy = (verts(v0, 1) + verts(v1, 1) + verts(v2, 1)) / 3.0;
-                        double gcx = x_min + (ix + 0.5) * cell_w;
-                        double gcy = y_min + (iy + 0.5) * cell_h;
-                        double d = (cx - gcx) * (cx - gcx) + (cy - gcy) * (cy - gcy);
-                        if (d < best_d) { best_d = d; grid_tri[iy * nx + ix] = t; }
-                    }
+    void nearest_in(int id, double px, double py,
+                    int& best, double& best_d) const {
+        const Node& node = nodes[id];
+        if (node.right < 0) {
+            for (int i = node.begin; i < node.end; i++) {
+                int item = items[i];
+                double d = boxes[item].sq_dist(px, py);
+                if (d < best_d || (d == best_d && item < best)) {
+                    best_d = d;
+                    best = item;
                 }
             }
+            return;
         }
-    }
-
-    int initial_guess(double px, double py) const {
-        int ix = std::max(0, std::min(nx - 1, (int)((px - x_min) / cell_w)));
-        int iy = std::max(0, std::min(ny - 1, (int)((py - y_min) / cell_h)));
-        return grid_tri[iy * nx + ix];
-    }
-
-    // Walk from triangle `start` toward point (px, py).
-    // Returns triangle index if found, -1 if walked off the mesh.
-    int walk(double px, double py, int start) const {
-        int current = start;
-        int max_steps = n_tri;  // safety bound
-
-        for (int step = 0; step < max_steps; step++) {
-            int v0 = tris(current, 0) - 1;
-            int v1 = tris(current, 1) - 1;
-            int v2 = tris(current, 2) - 1;
-
-            auto br = barycentric(px, py,
-                verts(v0, 0), verts(v0, 1),
-                verts(v1, 0), verts(v1, 1),
-                verts(v2, 0), verts(v2, 1));
-
-            if (br.inside) {
-                return current;
-            }
-
-            // Walk across the edge with the most negative barycentric coord
-            double bary[3] = {br.l0, br.l1, br.l2};
-            int worst = 0;
-            if (bary[1] < bary[worst]) worst = 1;
-            if (bary[2] < bary[worst]) worst = 2;
-
-            // Edge opposite to vertex `worst` is edge index (worst+1)%3
-            // Edge k connects vertex k and vertex (k+1)%3
-            // So edge opposite vertex 0 is edge 1 (v1→v2), etc.
-            int edge_idx = (worst + 1) % 3;
-            int neighbor = adj[current * 3 + edge_idx];
-            if (neighbor < 0) {
-                // Hit boundary — point is outside mesh
-                return -1;
-            }
-            current = neighbor;
+        int child[2] = {id + 1, node.right};
+        double d[2] = {nodes[child[0]].box.sq_dist(px, py),
+                       nodes[child[1]].box.sq_dist(px, py)};
+        int first = d[1] < d[0] ? 1 : 0;
+        for (int c : {first, 1 - first}) {
+            if (d[c] <= best_d) nearest_in(child[c], px, py, best, best_d);
         }
-        return -1;  // didn't converge
-    }
-
-    // Exhaustive search over all triangles. The walk stops at the first
-    // boundary edge it meets, which in a non-convex mesh (holes, concave
-    // boundary) can lie between the start triangle and a point that is
-    // inside the mesh. Returns the containing triangle or -1.
-    int scan(double px, double py) const {
-        for (int t = 0; t < n_tri; t++) {
-            int v0 = tris(t, 0) - 1;
-            int v1 = tris(t, 1) - 1;
-            int v2 = tris(t, 2) - 1;
-            auto br = barycentric(px, py,
-                verts(v0, 0), verts(v0, 1),
-                verts(v1, 0), verts(v1, 1),
-                verts(v2, 0), verts(v2, 1));
-            if (br.inside) return t;
-        }
-        return -1;
     }
 };
 
+// Boxes of the triangles of a planar mesh, each widened by a small fraction
+// of its size so that it covers every point the barycentric test accepts.
+static BoxTree triangle_tree(const NumericMatrix& vertices,
+                             const IntegerMatrix& triangles) {
+    constexpr double kMargin = 1e-7;
+    std::vector<BoxTree::Box> boxes(triangles.nrow());
+    for (int t = 0; t < triangles.nrow(); t++) {
+        BoxTree::Box& b = boxes[t];
+        for (int k = 0; k < 2; k++) {
+            double c0 = vertices(triangles(t, 0) - 1, k);
+            double c1 = vertices(triangles(t, 1) - 1, k);
+            double c2 = vertices(triangles(t, 2) - 1, k);
+            b.lo[k] = std::min({c0, c1, c2});
+            b.hi[k] = std::max({c0, c1, c2});
+        }
+        double margin = kMargin * std::max(b.hi[0] - b.lo[0],
+                                           b.hi[1] - b.lo[1]);
+        for (int k = 0; k < 2; k++) {
+            b.lo[k] -= margin;
+            b.hi[k] += margin;
+        }
+    }
+    return BoxTree(std::move(boxes));
+}
+
+static BoxTree vertex_tree(const NumericMatrix& vertices) {
+    std::vector<BoxTree::Box> boxes(vertices.nrow());
+    for (int v = 0; v < vertices.nrow(); v++) {
+        double x = vertices(v, 0), y = vertices(v, 1);
+        boxes[v] = {{x, y}, {x, y}};
+    }
+    return BoxTree(std::move(boxes));
+}
+
 // Compute projection matrix A: maps mesh vertices to observation locations.
-// Uses jump-and-walk point location with remembered-edge optimization.
+// A location inside the mesh gets the barycentric weights of its triangle, a
+// location outside gets weight 1 on the nearest vertex.
 
 // [[Rcpp::export]]
 List cpp_projection_matrix(
@@ -1290,7 +1290,8 @@ List cpp_projection_matrix(
     int n_obs = obs_coords.nrow();
     int n_verts = vertices.nrow();
 
-    TriLocator locator(vertices, triangles);
+    const BoxTree tri_tree = triangle_tree(vertices, triangles);
+    const BoxTree vert_tree = vertex_tree(vertices);
 
     std::vector<int> A_i, A_j;
     std::vector<double> A_x;
@@ -1299,52 +1300,30 @@ List cpp_projection_matrix(
         double px = obs_coords(obs, 0);
         double py = obs_coords(obs, 1);
 
-        bool found = false;
-
-        // Try 1: walk from last found triangle (remembered-edge)
-        int t = locator.walk(px, py, locator.last_tri);
-
-        // Try 2: walk from grid initial guess
-        if (t < 0) {
-            int guess = locator.initial_guess(px, py);
-            t = locator.walk(px, py, guess);
-        }
-
-        // Try 3: both walks ran into a boundary edge; search every triangle
-        if (t < 0) {
-            t = locator.scan(px, py);
-        }
-
-        if (t >= 0) {
-            int v0 = triangles(t, 0) - 1;
-            int v1 = triangles(t, 1) - 1;
-            int v2 = triangles(t, 2) - 1;
-
-            auto br = barycentric(px, py,
+        BaryResult br{false, 0.0, 0.0, 0.0};
+        int t = tri_tree.find(px, py, [&](int s) {
+            int v0 = triangles(s, 0) - 1;
+            int v1 = triangles(s, 1) - 1;
+            int v2 = triangles(s, 2) - 1;
+            br = barycentric(px, py,
                 vertices(v0, 0), vertices(v0, 1),
                 vertices(v1, 0), vertices(v1, 1),
                 vertices(v2, 0), vertices(v2, 1));
+            return br.inside;
+        });
 
-            if (br.l0 > 1e-15) { A_i.push_back(obs); A_j.push_back(v0); A_x.push_back(br.l0); }
-            if (br.l1 > 1e-15) { A_i.push_back(obs); A_j.push_back(v1); A_x.push_back(br.l1); }
-            if (br.l2 > 1e-15) { A_i.push_back(obs); A_j.push_back(v2); A_x.push_back(br.l2); }
-
-            locator.last_tri = t;
-            found = true;
-        }
-
-        if (!found) {
-            // Point outside mesh: project to nearest vertex
-            double min_dist = 1e30;
-            int nearest = 0;
-            for (int v = 0; v < n_verts; v++) {
-                double dx = px - vertices(v, 0);
-                double dy = py - vertices(v, 1);
-                double d = dx * dx + dy * dy;
-                if (d < min_dist) { min_dist = d; nearest = v; }
+        if (t >= 0) {
+            const double weight[3] = {br.l0, br.l1, br.l2};
+            for (int k = 0; k < 3; k++) {
+                if (weight[k] > 1e-15) {
+                    A_i.push_back(obs);
+                    A_j.push_back(triangles(t, k) - 1);
+                    A_x.push_back(weight[k]);
+                }
             }
+        } else {
             A_i.push_back(obs);
-            A_j.push_back(nearest);
+            A_j.push_back(vert_tree.nearest(px, py));
             A_x.push_back(1.0);
         }
     }

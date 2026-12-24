@@ -261,3 +261,51 @@ test_that("tulpa_mesh does not depend on the length unit", {
   expect_equal(length(fem$C@x), length(ref$C@x))
   expect_equal(sum(fem$C) / 1e-14, sum(ref$C), tolerance = 1e-8)
 })
+
+test_that("projection agrees with an exhaustive search over the mesh", {
+  # Annulus with a graded triangulation: observations fall inside the mesh,
+  # in the hole and beyond the outer ring
+  set.seed(3)
+  th <- seq(0, 2 * pi, length.out = 41)[-1]
+  outer <- cbind(cos(th), sin(th))
+  pts <- rbind(cbind(runif(40, -1, 1), runif(40, -1, 1)),
+               cbind(rnorm(150, 0.8, 0.01), rnorm(150, 0, 0.01)))
+  mesh <- tulpa_mesh(pts, boundary = outer)
+  centre <- (mesh$vertices[mesh$triangles[, 1], ] +
+               mesh$vertices[mesh$triangles[, 2], ] +
+               mesh$vertices[mesh$triangles[, 3], ]) / 3
+  mesh <- subset_mesh(mesh, rowSums(centre^2) > 0.25)
+  v <- mesh$vertices
+  tri <- mesh$triangles
+  obs <- rbind(cbind(runif(300, -1.5, 1.5), runif(300, -1.5, 1.5)),
+               cbind(rnorm(100, 0.8, 0.01), rnorm(100, 0, 0.01)), v)
+
+  reference <- t(apply(obs, 1, function(p) {
+    row <- numeric(nrow(v))
+    det <- (v[tri[, 2], 2] - v[tri[, 3], 2]) * (v[tri[, 1], 1] - v[tri[, 3], 1]) +
+      (v[tri[, 3], 1] - v[tri[, 2], 1]) * (v[tri[, 1], 2] - v[tri[, 3], 2])
+    l1 <- ((v[tri[, 2], 2] - v[tri[, 3], 2]) * (p[1] - v[tri[, 3], 1]) +
+             (v[tri[, 3], 1] - v[tri[, 2], 1]) * (p[2] - v[tri[, 3], 2])) / det
+    l2 <- ((v[tri[, 3], 2] - v[tri[, 1], 2]) * (p[1] - v[tri[, 3], 1]) +
+             (v[tri[, 1], 1] - v[tri[, 3], 1]) * (p[2] - v[tri[, 3], 2])) / det
+    l <- cbind(l1, l2, 1 - l1 - l2)
+    depth <- pmin(l[, 1], l[, 2], l[, 3])
+    if (max(depth) >= -1e-8) {
+      row[tri[which.max(depth), ]] <- l[which.max(depth), ]
+    } else {
+      row[which.min(colSums((t(v) - p)^2))] <- 1
+    }
+    row
+  }))
+  outside <- apply(reference[1:300, ] == 1, 1, any)
+  expect_gt(sum(outside), 50)
+  expect_gt(sum(!outside), 50)
+
+  A <- fem_matrices(mesh, obs_coords = obs)$A
+  expect_equal(as.matrix(A), reference, ignore_attr = TRUE, tolerance = 1e-7)
+
+  # The row of a location does not depend on the locations before it
+  shuffled <- sample(nrow(obs))
+  expect_identical(fem_matrices(mesh, obs_coords = obs[shuffled, ])$A,
+                   A[shuffled, ])
+})
