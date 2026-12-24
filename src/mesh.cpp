@@ -17,11 +17,11 @@
 #include <cmath>
 #include <cstdint>
 #include <algorithm>
-#include <unordered_map>
 #include <set>
+#include <unordered_map>
+#include <utility>
 #include <mutex>
 
-#include <utility>
 using namespace Rcpp;
 
 // Remove the triangles outside the meshed domain. With constraint edges the
@@ -1036,6 +1036,43 @@ static inline BaryResult barycentric(
 }
 
 // ---------------------------------------------------------------------------
+// Triangle adjacency. Edge k of triangle t runs from its vertex k to its
+// vertex (k + 1) % 3. Returns adj with adj[3 * t + k] = the triangle on the
+// other side of edge k of triangle t, or -1 for a boundary edge.
+// `vertex_of(t, k)` gives vertex k of triangle t; vertex ids lie in
+// [0, id_bound).
+// ---------------------------------------------------------------------------
+template <class VertexOf>
+static std::vector<int> triangle_adjacency(int n_tri, int id_bound,
+                                           VertexOf vertex_of) {
+    std::vector<int> adj(static_cast<std::size_t>(n_tri) * 3, -1);
+
+    // Undirected edge -> (triangle, local edge) that is waiting for its twin
+    std::unordered_map<int64_t, std::pair<int,int>> open_edges;
+    for (int t = 0; t < n_tri; t++) {
+        for (int k = 0; k < 3; k++) {
+            int v1 = vertex_of(t, k);
+            int v2 = vertex_of(t, (k + 1) % 3);
+            int lo = std::min(v1, v2);
+            int hi = std::max(v1, v2);
+            int64_t key = static_cast<int64_t>(lo) * id_bound + hi;
+
+            auto it = open_edges.find(key);
+            if (it != open_edges.end()) {
+                int other_t = it->second.first;
+                int other_k = it->second.second;
+                adj[t * 3 + k] = other_t;
+                adj[other_t * 3 + other_k] = t;
+                open_edges.erase(it);
+            } else {
+                open_edges[key] = {t, k};
+            }
+        }
+    }
+    return adj;
+}
+
+// ---------------------------------------------------------------------------
 // Triangle adjacency + walk-based point location.
 //
 // Strategy:
@@ -1082,43 +1119,6 @@ struct TriLocator {
         // Bounding box
         x_min = verts(0, 0); double x_max = x_min;
         y_min = verts(0, 1); double y_max = y_min;
-// ---------------------------------------------------------------------------
-// Triangle adjacency. Edge k of triangle t runs from its vertex k to its
-// vertex (k + 1) % 3. Returns adj with adj[3 * t + k] = the triangle on the
-// other side of edge k of triangle t, or -1 for a boundary edge.
-// `vertex_of(t, k)` gives vertex k of triangle t; vertex ids lie in
-// [0, id_bound).
-// ---------------------------------------------------------------------------
-template <class VertexOf>
-static std::vector<int> triangle_adjacency(int n_tri, int id_bound,
-                                           VertexOf vertex_of) {
-    std::vector<int> adj(static_cast<std::size_t>(n_tri) * 3, -1);
-
-    // Undirected edge -> (triangle, local edge) that is waiting for its twin
-    std::unordered_map<int64_t, std::pair<int,int>> open_edges;
-    for (int t = 0; t < n_tri; t++) {
-        for (int k = 0; k < 3; k++) {
-            int v1 = vertex_of(t, k);
-            int v2 = vertex_of(t, (k + 1) % 3);
-            int lo = std::min(v1, v2);
-            int hi = std::max(v1, v2);
-            int64_t key = static_cast<int64_t>(lo) * id_bound + hi;
-
-            auto it = open_edges.find(key);
-            if (it != open_edges.end()) {
-                int other_t = it->second.first;
-                int other_k = it->second.second;
-                adj[t * 3 + k] = other_t;
-                adj[other_t * 3 + other_k] = t;
-                open_edges.erase(it);
-            } else {
-                open_edges[key] = {t, k};
-            }
-        }
-    }
-    return adj;
-}
-
         for (int i = 1; i < n_verts; i++) {
             double x = verts(i, 0), y = verts(i, 1);
             if (x < x_min) x_min = x;
