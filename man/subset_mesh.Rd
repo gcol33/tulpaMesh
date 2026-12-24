@@ -14,7 +14,8 @@ logical vector of length \code{n_triangles}.}
 }
 \value{
 A new \code{tulpa_mesh} object containing only the selected
-triangles and their vertices.
+triangles and their vertices. An empty selection gives a mesh with
+zero vertices, triangles and edges.
 }
 \description{
 Creates a new \code{tulpa_mesh} containing only the specified triangles,

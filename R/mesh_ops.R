@@ -170,7 +170,8 @@ mesh_components <- function(mesh) {
 #'   logical vector of length `n_triangles`.
 #'
 #' @return A new `tulpa_mesh` object containing only the selected
-#'   triangles and their vertices.
+#'   triangles and their vertices. An empty selection gives a mesh with
+#'   zero vertices, triangles and edges.
 #'
 #' @export
 subset_mesh <- function(mesh, triangles) {
@@ -186,6 +187,12 @@ subset_mesh <- function(mesh, triangles) {
     triangles <- which(triangles)
   }
 
+  if (!is.numeric(triangles)) {
+    stop("triangles must be an integer or logical vector")
+  }
+  if (anyNA(triangles)) {
+    stop("triangles must not contain NA")
+  }
   triangles <- as.integer(triangles)
   if (any(triangles < 1) || any(triangles > mesh$n_triangles)) {
     stop("triangle indices out of range")
@@ -204,19 +211,7 @@ subset_mesh <- function(mesh, triangles) {
 
   new_verts <- mesh$vertices[used_verts, , drop = FALSE]
   new_tris <- matrix(remap[old_tris], ncol = 3)
-
-  # Build edge set
-  edge_list <- list()
-  for (t in seq_len(nrow(new_tris))) {
-    for (j in 1:3) {
-      v1 <- new_tris[t, j]
-      v2 <- new_tris[t, (j %% 3) + 1]
-      key <- paste(min(v1, v2), max(v1, v2))
-      edge_list[[key]] <- c(min(v1, v2), max(v1, v2))
-    }
-  }
-  edges <- do.call(rbind, edge_list)
-  storage.mode(edges) <- "integer"
+  edges <- triangle_edges(new_tris)
 
   out <- structure(
     list(
@@ -235,5 +230,21 @@ subset_mesh <- function(mesh, triangles) {
   }
   if (!is.null(mesh$sphere)) out$sphere <- mesh$sphere
   if (!is.null(mesh$crs)) out$crs <- mesh$crs
+  out
+}
+
+# Unique edges of a triangulation as a K x 2 integer matrix of 1-based
+# vertex indices, smaller index first, sorted by first then second index.
+# A triangulation without triangles has a 0 x 2 edge matrix.
+triangle_edges <- function(triangles) {
+  e <- rbind(triangles[, c(1, 2), drop = FALSE],
+             triangles[, c(2, 3), drop = FALSE],
+             triangles[, c(3, 1), drop = FALSE])
+  lo <- pmin(e[, 1], e[, 2])
+  hi <- pmax(e[, 1], e[, 2])
+  out <- unique(cbind(lo, hi))
+  out <- out[order(out[, 1], out[, 2]), , drop = FALSE]
+  dimnames(out) <- NULL
+  storage.mode(out) <- "integer"
   out
 }

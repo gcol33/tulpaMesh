@@ -137,3 +137,40 @@ test_that("subset_mesh + barrier_triangles workflow", {
   fem <- fem_matrices(sub)
   expect_true(Matrix::isSymmetric(fem$G, tol = 1e-10))
 })
+
+test_that("subset_mesh with an empty selection gives a consistent empty mesh", {
+  set.seed(42)
+  mesh <- tulpa_mesh(cbind(runif(30), runif(30)))
+
+  for (sub in list(subset_mesh(mesh, integer(0)),
+                   subset_mesh(mesh, rep(FALSE, mesh$n_triangles)))) {
+    expect_s3_class(sub, "tulpa_mesh")
+    expect_equal(dim(sub$vertices), c(0L, 2L))
+    expect_equal(dim(sub$triangles), c(0L, 3L))
+    expect_equal(dim(sub$edges), c(0L, 2L))
+    expect_type(sub$edges, "integer")
+    expect_equal(c(sub$n_vertices, sub$n_triangles, sub$n_edges), c(0, 0, 0))
+    expect_output(print(sub), "Edges: +0")
+    expect_error(fem_matrices(sub), "0 triangles")
+  }
+
+  sphere <- tulpa_mesh_sphere(subdivisions = 1)
+  sub <- subset_mesh(sphere, integer(0))
+  expect_equal(dim(sub$vertices), c(0L, 3L))
+  expect_equal(dim(sub$lonlat), c(0L, 2L))
+})
+
+test_that("subset_mesh edges are the edges of the kept triangles", {
+  set.seed(42)
+  mesh <- tulpa_mesh(cbind(runif(30), runif(30)))
+
+  # keeping every triangle reproduces the edge set of the mesh
+  full <- subset_mesh(mesh, seq_len(mesh$n_triangles))
+  expect_equal(full$edges, mesh$edges)
+
+  one <- subset_mesh(mesh, 1L)
+  expect_equal(one$edges, rbind(c(1L, 2L), c(1L, 3L), c(2L, 3L)))
+
+  expect_error(subset_mesh(mesh, c(1L, NA)), "NA")
+  expect_error(subset_mesh(mesh, "a"), "integer or logical")
+})
