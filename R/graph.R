@@ -32,17 +32,20 @@ tulpa_mesh_graph <- function(edges, max_edge = NULL, snap_tolerance = 1e-8) {
     if (!requireNamespace("sf", quietly = TRUE)) {
       stop("sf package required for sf input")
     }
-    # One coordinate matrix per line; the parts of a MULTILINESTRING are
-    # separate lines, never joined end to start
-    edges <- unlist(lapply(sf::st_geometry(edges), function(g) {
-      if (inherits(g, "MULTILINESTRING")) {
-        lapply(g, function(part) part[, 1:2, drop = FALSE])
-      } else if (inherits(g, "LINESTRING")) {
+    # One coordinate matrix per line. The parts of a multi-part geometry
+    # (MULTILINESTRING parts, polygon rings) are separate lines, never joined
+    # end to start
+    sfg_lines <- function(g) {
+      if (is.matrix(g)) {
         list(unclass(g)[, 1:2, drop = FALSE])
+      } else if (is.list(g)) {
+        unlist(lapply(g, sfg_lines), recursive = FALSE)
       } else {
         stop(sprintf("unsupported geometry type: %s", class(g)[2]))
       }
-    }), recursive = FALSE)
+    }
+    edges <- unlist(lapply(sf::st_geometry(edges), sfg_lines),
+                    recursive = FALSE)
   }
 
   if (!is.list(edges)) {

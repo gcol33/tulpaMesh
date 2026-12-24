@@ -108,3 +108,15 @@ test_that("parts of an sf MULTILINESTRING stay separate lines", {
   expect_equal(sum(g$C), 2)
   expect_equal(g$degree, rep(1L, 4))
 })
+
+test_that("sf polygon rings are closed lines", {
+  skip_if_not_installed("sf")
+
+  ring <- rbind(c(0, 0), c(1, 0), c(1, 1), c(0, 1), c(0, 0))
+  inner <- rbind(c(0.4, 0.4), c(0.4, 0.6), c(0.6, 0.6), c(0.6, 0.4), c(0.4, 0.4))
+  g <- tulpa_mesh_graph(sf::st_sfc(sf::st_polygon(list(ring, inner))))
+
+  expect_equal(g$n_segments, 8L)
+  expect_equal(g$degree, rep(2L, 8))
+  expect_equal(sum(g$C), 4.8)
+})
