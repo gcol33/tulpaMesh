@@ -1199,6 +1199,24 @@ struct TriLocator {
         }
         return -1;  // didn't converge
     }
+
+    // Exhaustive search over all triangles. The walk stops at the first
+    // boundary edge it meets, which in a non-convex mesh (holes, concave
+    // boundary) can lie between the start triangle and a point that is
+    // inside the mesh. Returns the containing triangle or -1.
+    int scan(double px, double py) const {
+        for (int t = 0; t < n_tri; t++) {
+            int v0 = tris(t, 0) - 1;
+            int v1 = tris(t, 1) - 1;
+            int v2 = tris(t, 2) - 1;
+            auto br = barycentric(px, py,
+                verts(v0, 0), verts(v0, 1),
+                verts(v1, 0), verts(v1, 1),
+                verts(v2, 0), verts(v2, 1));
+            if (br.inside) return t;
+        }
+        return -1;
+    }
 };
 
 // Compute projection matrix A: maps mesh vertices to observation locations.
@@ -1231,6 +1249,11 @@ List cpp_projection_matrix(
         if (t < 0) {
             int guess = locator.initial_guess(px, py);
             t = locator.walk(px, py, guess);
+        }
+
+        // Try 3: both walks ran into a boundary edge; search every triangle
+        if (t < 0) {
+            t = locator.scan(px, py);
         }
 
         if (t >= 0) {

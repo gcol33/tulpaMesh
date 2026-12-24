@@ -101,6 +101,7 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
     boundary <- as.matrix(boundary)
     if (ncol(boundary) != 2) stop("boundary must have 2 columns (x, y)")
     storage.mode(boundary) <- "double"
+    boundary <- close_ring(boundary)
     inner_ring <- boundary
 
     # Add boundary vertices to point set
@@ -163,24 +164,22 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
   }
 
   # Dedup pass: boundary/hole vertices are protected; coords and hex points
-  # may be merged. `cutoff` sets the user-facing merge tolerance for coords
-  # (and tightens hex dedup when larger). When cutoff == 0 and max_edge is
-  # supplied, the hex tail is still deduplicated at max_edge[1] * 0.3 to
-  # avoid hex/boundary coincidence.
+  # may be merged. Exact duplicates are always merged, since a triangulation
+  # cannot hold two vertices at one location. `cutoff` sets the user-facing
+  # merge tolerance for coords (and tightens hex dedup when larger). When
+  # cutoff == 0 and max_edge is supplied, the hex tail is still deduplicated
+  # at max_edge[1] * 0.3 to avoid hex/boundary coincidence.
   hex_tol_default <- if (!is.null(max_edge)) max_edge[1] * 0.3 else 0
-  need_dedup <- cutoff > 0 || hex_tol_default > 0
-  if (need_dedup) {
-    dedup <- dedup_with_protected(
-      all_points,
-      n_coord = n_coord,
-      n_protected = n_protected,
-      tol_coord = cutoff,
-      tol_hex = max(cutoff, hex_tol_default),
-      boundary_edges = boundary_edges
-    )
-    all_points <- dedup$points
-    boundary_edges <- dedup$boundary_edges
-  }
+  dedup <- dedup_with_protected(
+    all_points,
+    n_coord = n_coord,
+    n_protected = n_protected,
+    tol_coord = cutoff,
+    tol_hex = max(cutoff, hex_tol_default),
+    boundary_edges = boundary_edges
+  )
+  all_points <- dedup$points
+  boundary_edges <- dedup$boundary_edges
 
   # Triangulate
   use_ruppert <- !is.null(min_angle) || !is.null(max_area)
@@ -274,13 +273,16 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
 
   # Compute C and G — dispatch based on mesh type and parallel flag
   is_3d <- ncol(mesh$vertices) == 3
-  if (is_3d) {
-    fem <- cpp_fem_matrices_3d(mesh$vertices, mesh$triangles)
-  } else if (parallel) {
-    fem <- cpp_fem_matrices_parallel(mesh$vertices, mesh$triangles)
-  } else {
-    fem <- cpp_fem_matrices(mesh$vertices, mesh$triangles)
+  assemble <- function(triangles) {
+    if (is_3d) {
+      cpp_fem_matrices_3d(mesh$vertices, triangles)
+    } else if (parallel) {
+      cpp_fem_matrices_parallel(mesh$vertices, triangles)
+    } else {
+      cpp_fem_matrices(mesh$vertices, triangles)
+    }
   }
+  fem <- assemble(mesh$triangles)
 
   # Assemble into sparse matrices (0-based triplets to 1-based for Matrix)
   n <- fem$n
@@ -297,6 +299,14 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
   if (!is.null(obs_coords)) {
     obs_coords <- as.matrix(obs_coords)
     storage.mode(obs_coords) <- "double"
+    ok_cols <- if (is_3d) 2:3 else 2L
+    if (!ncol(obs_coords) %in% ok_cols) {
+      stop(sprintf(
+        "obs_coords must be a matrix with %s columns, got %d",
+        if (is_3d) "2 (lon, lat) or 3 (x, y, z)" else "2 (x, y)",
+        ncol(obs_coords)
+      ))
+    }
     if (is_3d) {
       # For spherical meshes, convert lon/lat obs_coords to xyz if needed
       if (ncol(obs_coords) == 2) {
@@ -333,19 +343,11 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
         nrow(mesh$triangles), length(barrier)
       ))
     }
-    # Rebuild G excluding barrier triangles
-    # Re-run C++ FEM but with a triangle mask
-    fem_barrier <- cpp_fem_matrices(mesh$vertices, mesh$triangles)
-    # Identify which triplet entries come from barrier triangles
-    # Each triangle contributes exactly 9 entries to both C and G
-    n_tri <- nrow(mesh$triangles)
-    tri_mask <- rep(!barrier, each = 9)
-
-    # Rebuild G with barrier triangles zeroed out
+    if (anyNA(barrier)) stop("barrier must not contain NA")
+    # Stiffness assembled from the non-barrier triangles only
+    fem_open <- assemble(mesh$triangles[!barrier, , drop = FALSE])
     G <- Matrix::sparseMatrix(
-      i = fem_barrier$G_i[tri_mask] + 1L,
-      j = fem_barrier$G_j[tri_mask] + 1L,
-      x = fem_barrier$G_x[tri_mask],
+      i = fem_open$G_i + 1L, j = fem_open$G_j + 1L, x = fem_open$G_x,
       dims = c(n, n), repr = "C"
     )
   }
@@ -357,21 +359,24 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
     result$C0 <- Matrix::Diagonal(x = va)
     result$va <- va
 
-    # Triangle areas
-    v <- mesh$vertices
-    tri <- mesh$triangles
-    ta <- numeric(nrow(tri))
-    for (t in seq_len(nrow(tri))) {
-      p0 <- v[tri[t, 1], ]
-      p1 <- v[tri[t, 2], ]
-      p2 <- v[tri[t, 3], ]
-      ta[t] <- abs((p1[1] - p0[1]) * (p2[2] - p0[2]) -
-                    (p2[1] - p0[1]) * (p1[2] - p0[2])) / 2
-    }
-    result$ta <- ta
+    result$ta <- triangle_areas(mesh$vertices, mesh$triangles)
   }
 
   result
+}
+
+# Area of every triangle of a planar (N x 2) or surface (N x 3) mesh, from
+# the cross product of two edge vectors.
+triangle_areas <- function(vertices, triangles) {
+  e1 <- vertices[triangles[, 2], , drop = FALSE] -
+    vertices[triangles[, 1], , drop = FALSE]
+  e2 <- vertices[triangles[, 3], , drop = FALSE] -
+    vertices[triangles[, 1], , drop = FALSE]
+  cz <- e1[, 1] * e2[, 2] - e1[, 2] * e2[, 1]
+  if (ncol(vertices) == 2) return(abs(cz) / 2)
+  cx <- e1[, 2] * e2[, 3] - e1[, 3] * e2[, 2]
+  cy <- e1[, 3] * e2[, 1] - e1[, 1] * e2[, 3]
+  sqrt(cx^2 + cy^2 + cz^2) / 2
 }
 
 # Internal: convert sf geometry to boundary coords + hole constraints.
@@ -459,6 +464,8 @@ ring_area <- function(ring) {
 # Deduplicate `points` so that:
 #   - Boundary + hole rows (indices coord_n+1 .. protected_n) are never
 #     dropped (they are constraint-edge endpoints).
+#   - Coord and hex rows at exactly the location of an earlier point are
+#     always dropped, whatever the tolerances.
 #   - Coord rows (1 .. coord_n) may be dropped when within `tol_coord` of a
 #     boundary point or an earlier kept coord.
 #   - Hex rows (protected_n+1 .. nrow(points)) may be dropped when within
@@ -479,10 +486,15 @@ dedup_with_protected <- function(points, n_coord, n_protected,
   n_bnd_coord <- n_bnd + length(coord_idx)
 
   keep <- rep(TRUE, n)
+  exact_dup <- duplicated(complex(real = points[order_idx, 1],
+                                  imaginary = points[order_idx, 2]))
+  exact_dup[seq_len(n_bnd)] <- FALSE  # protected: constraint endpoint
+  keep[order_idx[exact_dup]] <- FALSE
+
   if (length(order_idx) >= 2L && (tol_coord > 0 || tol_hex > 0)) {
     for (k in seq.int(2L, length(order_idx))) {
       i <- order_idx[k]
-      if (k <= n_bnd) next  # protected: constraint endpoint
+      if (k <= n_bnd || !keep[i]) next  # protected, or already merged
       tol_i <- if (k <= n_bnd_coord) tol_coord else tol_hex
       if (tol_i <= 0) next
       earlier <- order_idx[seq_len(k - 1L)]
@@ -675,7 +687,6 @@ mesh_quality <- function(mesh) {
   min_angle <- numeric(n_tri)
   max_angle <- numeric(n_tri)
   aspect_ratio <- numeric(n_tri)
-  area <- numeric(n_tri)
 
   for (t in seq_len(n_tri)) {
     p1 <- v[tri[t, 1], ]
@@ -699,11 +710,8 @@ mesh_quality <- function(mesh) {
 
     edges <- sort(c(a, b, c))
     aspect_ratio[t] <- edges[3] / max(edges[1], 1e-15)
-
-    # Signed area
-    area[t] <- abs((p2[1] - p1[1]) * (p3[2] - p1[2]) -
-                   (p3[1] - p1[1]) * (p2[2] - p1[2])) / 2
   }
+  area <- triangle_areas(v, tri)
 
   data.frame(
     min_angle = min_angle,

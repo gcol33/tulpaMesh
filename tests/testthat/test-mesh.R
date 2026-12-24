@@ -99,3 +99,65 @@ test_that("fem_matrices errors on a mesh with 0 triangles", {
   )
   expect_error(fem_matrices(mesh), "0 triangles")
 })
+
+test_that("projection finds points behind a hole in the mesh", {
+  skip_if_not_installed("sf")
+  set.seed(2)
+  closed <- function(m) rbind(m, m[1, ])
+  slit <- rbind(c(4.99, 9), c(5.01, 9), c(5.01, 1), c(4.99, 1))
+  domain <- sf::st_sfc(sf::st_polygon(list(
+    closed(rbind(c(0, 0), c(10, 0), c(10, 10), c(0, 10))), closed(slit)
+  )))
+  mesh <- tulpa_mesh(cbind(runif(30, 0, 10), runif(30, 0, 10)),
+                     boundary = domain, max_edge = 1)
+
+  # Observations alternate between the two sides of the slit
+  obs <- cbind(c(runif(500, 4.5, 4.98), runif(500, 5.02, 5.5)),
+               runif(1000, 1, 9))
+  obs <- obs[sample(nrow(obs)), ]
+  A <- fem_matrices(mesh, obs_coords = obs)$A
+
+  # Barycentric weights reproduce the coordinates of every interior point
+  expect_equal(as.matrix(A %*% mesh$vertices), obs, ignore_attr = TRUE,
+               tolerance = 1e-10)
+})
+
+test_that("obs_coords with the wrong number of columns is rejected", {
+  set.seed(1)
+  mesh <- tulpa_mesh(cbind(runif(20), runif(20)))
+  expect_error(fem_matrices(mesh, obs_coords = c(0.5, 0.5)), "2 \\(x, y\\)")
+  expect_error(fem_matrices(mesh, obs_coords = matrix(0.5, 2, 3)),
+               "2 \\(x, y\\)")
+  expect_error(fem_matrices(tulpa_mesh_sphere(0), obs_coords = c(0, 0)),
+               "3 \\(x, y, z\\)")
+})
+
+test_that("a closed boundary ring is accepted as a matrix", {
+  set.seed(1)
+  coords <- cbind(runif(20), runif(20))
+  square <- rbind(c(0, 0), c(1, 0), c(1, 1), c(0, 1))
+
+  open <- tulpa_mesh(coords, boundary = square)
+  closed <- tulpa_mesh(coords, boundary = rbind(square, square[1, ]))
+  expect_equal(closed$vertices, open$vertices)
+  expect_equal(closed$triangles, open$triangles)
+})
+
+test_that("repeated coordinates give one mesh vertex each", {
+  set.seed(1)
+  coords <- cbind(runif(20), runif(20))
+  repeated <- rbind(coords, coords[1:3, ])
+
+  for (extend in c(0, 0.1)) {
+    once <- tulpa_mesh(coords, extend = extend)
+    twice <- tulpa_mesh(repeated, extend = extend)
+    expect_equal(twice$vertices, once$vertices)
+    expect_equal(twice$triangles, once$triangles)
+  }
+
+  # A coordinate on a boundary vertex merges into that vertex
+  square <- rbind(c(0, 0), c(1, 0), c(1, 1), c(0, 1))
+  on_corner <- tulpa_mesh(rbind(coords, c(1, 1)), boundary = square)
+  expect_equal(on_corner$n_vertices, 24L)
+  expect_false(anyDuplicated(on_corner$vertices) > 0)
+})

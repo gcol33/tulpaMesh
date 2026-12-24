@@ -82,3 +82,25 @@ test_that("barrier with all triangles returns zero stiffness", {
   # All stiffness should be zero
   expect_equal(max(abs(fem_barr$G)), 0)
 })
+
+test_that("barrier stiffness on a spherical mesh uses the surface assembly", {
+  mesh <- tulpa_mesh_sphere(subdivisions = 1)
+  fem <- fem_matrices(mesh)
+
+  none <- fem_matrices(mesh, barrier = rep(FALSE, mesh$n_triangles))
+  expect_equal(none$G, fem$G)
+
+  barrier <- rep(c(TRUE, FALSE), length.out = mesh$n_triangles)
+  open <- subset_mesh(mesh, !barrier)
+  used <- sort(unique(as.integer(mesh$triangles[!barrier, ])))
+  G_bar <- fem_matrices(mesh, barrier = barrier)$G
+  expect_equal(as.matrix(G_bar[used, used]), as.matrix(fem_matrices(open)$G))
+})
+
+test_that("barrier with NA is rejected", {
+  set.seed(1)
+  mesh <- tulpa_mesh(cbind(runif(20), runif(20)))
+  barrier <- rep(FALSE, mesh$n_triangles)
+  barrier[1] <- NA
+  expect_error(fem_matrices(mesh, barrier = barrier), "must not contain NA")
+})
