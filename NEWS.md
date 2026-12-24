@@ -1,3 +1,58 @@
+# tulpaMesh (development version)
+
+## New features
+
+* `tulpa_mesh()` and `tulpa_mesh_sphere()` return `coords_idx`: for each row
+  of `coords`, the index of its mesh vertex (`NA` for a row dropped because it
+  lies outside `boundary`). `subdivide_mesh()`, `refine_mesh()` and
+  `subset_mesh()` carry it along.
+* `as_tulpa_mesh()` keeps the third coordinate of spherical and other surface
+  meshes from fmesher, and gives spherical ones the `lonlat` and `sphere`
+  components. They were flattened onto the xy plane before.
+* The boundary and hole rings of `tulpa_mesh()` may touch at a vertex, repeat
+  a vertex (a closed ring given as a matrix included) or run along each
+  other. These inputs stopped with "Duplicate
+  vertex detected" before.
+
+## Changed behaviour
+
+* `tulpa_mesh()` merges rows of `coords` at exactly the same location also
+  with `cutoff = 0`, where it stopped with an error before.
+* `tulpa_mesh_1d(boundary = )` sets the mesh domain: the mesh has a knot at
+  each end of `boundary`, knots outside are dropped, and the extension starts
+  from the boundary. It was ignored with `n_extend = 0`.
+* `fem_matrices()` gives a row of `obs_coords` with a missing or infinite
+  coordinate an all-zero row of `A`, with a warning, instead of weight 1 on
+  the first vertex.
+* `fem_matrices()` rejects `obs_coords` with too few columns, and two-column
+  `obs_coords` for a surface mesh that is not a sphere.
+* `subset_mesh()` with an empty selection returns a consistent empty mesh.
+
+## Bug fixes
+
+* `tulpa_mesh_sphere(coords = )` triangulates the inserted points. They were
+  added as vertices without a triangle, which made the lumped mass matrix
+  singular.
+* `fem_matrices()` finds observations in every part of a mesh with holes or a
+  concave boundary. Some interior points were assigned to the nearest vertex
+  before.
+* `fem_matrices(barrier = )` works on spherical meshes, and
+  `fem_matrices(lumped = TRUE)$ta` and `mesh_quality()$area` give the surface
+  area of 3D triangles.
+* `refine_mesh()` keeps the holes and concave boundary of the mesh. Mesh
+  operations keep the CRS.
+* FEM matrices and triangulation no longer depend on the units of the
+  coordinates: the degenerate-triangle and distance tolerances are relative to
+  the size of the triangle and of the domain.
+* `tulpa_mesh_graph()` keeps the parts of an sf `MULTILINESTRING` separate
+  instead of joining them end to start.
+
+## Performance
+
+* `fem_matrices(obs_coords = )` locates observations in a bounding-box tree.
+  A prediction grid over the bounding box of a non-convex domain no longer
+  searches every triangle for each point outside the mesh.
+
 # tulpaMesh 0.1.4
 
 * `tulpa_mesh()` no longer returns vertices that belong to no triangle
