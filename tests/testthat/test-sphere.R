@@ -213,3 +213,11 @@ test_that("subset_mesh keeps the sphere metadata", {
   expect_equal(unname(sub$lonlat),
                unname(tulpaMesh:::xyz_to_lonlat(sub$vertices, 10)))
 })
+
+test_that("missing sphere observation coordinates give an empty row of A", {
+  mesh <- tulpa_mesh_sphere(subdivisions = 1)
+  obs <- cbind(lon = c(10, NA, 120), lat = c(20, -45, 70))
+  expect_warning(A <- fem_matrices(mesh, obs_coords = obs)$A,
+                 "1 of 3 rows")
+  expect_equal(as.numeric(Matrix::rowSums(A)), c(1, 0, 1), tolerance = 1e-8)
+})

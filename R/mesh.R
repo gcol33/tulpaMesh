@@ -230,7 +230,9 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
 #'
 #' @param mesh A `tulpa_mesh` object.
 #' @param obs_coords Observation coordinates (N x 2 matrix). If NULL, the
-#'   projection matrix A is the identity (observations at mesh nodes).
+#'   projection matrix A is the identity (observations at mesh nodes). A row
+#'   with a missing (`NA`) or infinite coordinate gets an all-zero row of A,
+#'   with a warning.
 #' @param barrier Optional logical vector of length `n_triangles`. Triangles
 #'   marked `TRUE` are treated as physical barriers (coastlines, rivers):
 #'   their stiffness contributions are zeroed so the spatial field cannot
@@ -310,22 +312,30 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
       # For spherical meshes, convert lon/lat obs_coords to xyz if needed
       if (ncol(obs_coords) == 2) {
         radius <- if (!is.null(mesh$sphere)) mesh$sphere$radius else 1
-        lon_rad <- obs_coords[, 1] * pi / 180
-        lat_rad <- obs_coords[, 2] * pi / 180
-        obs_coords <- cbind(
-          radius * cos(lat_rad) * cos(lon_rad),
-          radius * cos(lat_rad) * sin(lon_rad),
-          radius * sin(lat_rad)
-        )
+        obs_coords <- lonlat_to_xyz(obs_coords, radius)
       }
-      proj <- cpp_projection_matrix_3d(obs_coords, mesh$vertices,
-                                        mesh$triangles)
+      locate <- cpp_projection_matrix_3d
     } else {
-      proj <- cpp_projection_matrix(obs_coords, mesh$vertices, mesh$triangles)
+      locate <- cpp_projection_matrix
     }
+    # A location with a missing or infinite coordinate cannot be placed in
+    # the mesh: its row of A stays empty.
+    n_dim <- if (is_3d) 3L else 2L
+    located <- which(rowSums(!is.finite(obs_coords[, seq_len(n_dim),
+                                                   drop = FALSE])) == 0)
+    n_obs <- nrow(obs_coords)
+    if (length(located) < n_obs) {
+      warning(sprintf(
+        paste0("%d of %d rows of obs_coords have missing or non-finite ",
+               "coordinates; their rows of A are all zero"),
+        n_obs - length(located), n_obs
+      ), call. = FALSE)
+    }
+    proj <- locate(obs_coords[located, , drop = FALSE], mesh$vertices,
+                   mesh$triangles)
     A <- Matrix::sparseMatrix(
-      i = proj$i + 1L, j = proj$j + 1L, x = proj$x,
-      dims = c(proj$nrow, proj$ncol), repr = "C"
+      i = located[proj$i + 1L], j = proj$j + 1L, x = proj$x,
+      dims = c(n_obs, proj$ncol), repr = "C"
     )
   } else {
     A <- Matrix::Diagonal(n)

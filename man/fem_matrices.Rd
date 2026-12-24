@@ -16,7 +16,9 @@ fem_matrices(
 \item{mesh}{A \code{tulpa_mesh} object.}
 
 \item{obs_coords}{Observation coordinates (N x 2 matrix). If NULL, the
-projection matrix A is the identity (observations at mesh nodes).}
+projection matrix A is the identity (observations at mesh nodes). A row
+with a missing (\code{NA}) or infinite coordinate gets an all-zero row of A,
+with a warning.}
 
 \item{barrier}{Optional logical vector of length \code{n_triangles}. Triangles
 marked \code{TRUE} are treated as physical barriers (coastlines, rivers):

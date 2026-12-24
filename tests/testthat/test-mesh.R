@@ -163,3 +163,24 @@ test_that("repeated coordinates give one mesh vertex each", {
   expect_equal(on_corner$n_vertices, 24L)
   expect_false(anyDuplicated(on_corner$vertices) > 0)
 })
+
+test_that("obs_coords rows with missing coordinates get an empty row of A", {
+  set.seed(1)
+  mesh <- tulpa_mesh(cbind(runif(30), runif(30)))
+  obs <- rbind(c(0.5, 0.5), c(NA, 0.5), c(0.2, 0.7), c(0.3, Inf), c(NaN, NaN))
+
+  expect_warning(A <- fem_matrices(mesh, obs_coords = obs)$A,
+                 "3 of 5 rows of obs_coords")
+  expect_equal(dim(A), c(5L, mesh$n_vertices))
+  expect_equal(as.numeric(Matrix::rowSums(A)), c(1, 0, 1, 0, 0),
+               tolerance = 1e-12)
+
+  # located rows are the rows obtained without the missing locations
+  A_ok <- fem_matrices(mesh, obs_coords = obs[c(1, 3), ])$A
+  expect_equal(A[c(1, 3), ], A_ok)
+
+  expect_warning(A0 <- fem_matrices(mesh, obs_coords = cbind(NA_real_, 1))$A,
+                 "1 of 1 rows")
+  expect_equal(sum(abs(A0)), 0)
+  expect_no_warning(fem_matrices(mesh, obs_coords = obs[c(1, 3), ]))
+})
