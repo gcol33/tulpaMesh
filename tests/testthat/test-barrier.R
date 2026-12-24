@@ -102,5 +102,5 @@ test_that("barrier with NA is rejected", {
   mesh <- tulpa_mesh(cbind(runif(20), runif(20)))
   barrier <- rep(FALSE, mesh$n_triangles)
   barrier[1] <- NA
-  expect_error(fem_matrices(mesh, barrier = barrier), "must not contain NA")
+  expect_error(fem_matrices(mesh, barrier = barrier), "barrier must not contain NA")
 })
