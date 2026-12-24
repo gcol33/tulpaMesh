@@ -122,12 +122,14 @@ test_that("projection finds points behind a hole in the mesh", {
                tolerance = 1e-10)
 })
 
-test_that("obs_coords with the wrong number of columns is rejected", {
+test_that("obs_coords with too few columns is rejected", {
   set.seed(1)
   mesh <- tulpa_mesh(cbind(runif(20), runif(20)))
   expect_error(fem_matrices(mesh, obs_coords = c(0.5, 0.5)), "2 \\(x, y\\)")
-  expect_error(fem_matrices(mesh, obs_coords = matrix(0.5, 2, 3)),
-               "2 \\(x, y\\)")
+  # Columns after the coordinates are ignored
+  obs <- cbind(c(0.4, 0.5), c(0.5, 0.6), 9)
+  expect_equal(fem_matrices(mesh, obs_coords = obs)$A,
+               fem_matrices(mesh, obs_coords = obs[, 1:2])$A)
   expect_error(fem_matrices(tulpa_mesh_sphere(0), obs_coords = c(0, 0)),
                "3 \\(x, y, z\\)")
 })

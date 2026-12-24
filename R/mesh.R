@@ -299,8 +299,7 @@ fem_matrices <- function(mesh, obs_coords = NULL, barrier = NULL,
   if (!is.null(obs_coords)) {
     obs_coords <- as.matrix(obs_coords)
     storage.mode(obs_coords) <- "double"
-    ok_cols <- if (is_3d) 2:3 else 2L
-    if (!ncol(obs_coords) %in% ok_cols) {
+    if (ncol(obs_coords) < 2) {
       stop(sprintf(
         "obs_coords must be a matrix with %s columns, got %d",
         if (is_3d) "2 (lon, lat) or 3 (x, y, z)" else "2 (x, y)",
