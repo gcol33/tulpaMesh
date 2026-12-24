@@ -26,7 +26,9 @@ like \code{~ x + y} evaluated in \code{data}.}
 \item{data}{Optional data.frame for formula evaluation.}
 
 \item{boundary}{Optional boundary specification: a matrix of boundary
-vertex coordinates (N x 2), an sf polygon, or NULL for convex hull.}
+vertex coordinates (N x 2), an sf polygon, or NULL for convex hull.
+Rings may touch, repeat a vertex or run along each other; the
+domain is the region inside an odd number of rings.}
 
 \item{max_edge}{Maximum edge length. A single value or a vector of two
 values \code{c(inner, outer)} where \code{inner} sets the lattice spacing inside

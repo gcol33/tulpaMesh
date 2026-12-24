@@ -9,6 +9,8 @@
 #' @param data Optional data.frame for formula evaluation.
 #' @param boundary Optional boundary specification: a matrix of boundary
 #'   vertex coordinates (N x 2), an sf polygon, or NULL for convex hull.
+#'   Rings may touch, repeat a vertex or run along each other; the
+#'   domain is the region inside an odd number of rings.
 #' @param max_edge Maximum edge length. A single value or a vector of two
 #'   values `c(inner, outer)` where `inner` sets the lattice spacing inside
 #'   the study area (the boundary, or the convex hull of `coords`) and
@@ -186,12 +188,19 @@ tulpa_mesh <- function(coords, data = NULL, boundary = NULL,
     boundary_edges = boundary_edges
   )
   all_points <- dedup$points
-  boundary_edges <- dedup$boundary_edges
-
-  # Triangulate. Distance tolerances are fractions of the domain diameter,
-  # so the mesh does not depend on the units of the coordinates.
-  use_ruppert <- !is.null(min_angle) || !is.null(max_area)
+  # Distance tolerances are fractions of the domain diameter, so the mesh
+  # does not depend on the units of the coordinates.
   diam <- bbox_diameter(all_points)
+  boundary_edges <- dedup$boundary_edges
+  if (!is.null(boundary_edges)) {
+    boundary_edges <- odd_edges(split_edges_at_vertices(
+      boundary_edges, all_points, tol = diam * triangulate_rel_tol
+    ))
+    if (nrow(boundary_edges) == 0L) stop("boundary encloses no area")
+  }
+
+  # Triangulate
+  use_ruppert <- !is.null(min_angle) || !is.null(max_area)
 
   if (use_ruppert) {
     result <- cpp_ruppert_refine(
@@ -493,10 +502,11 @@ ring_area <- function(ring) {
 }
 
 # Deduplicate `points` so that:
+#   - Rows at exactly the location of an earlier row are always merged into
+#     it, whatever the tolerances.
 #   - Boundary + hole rows (indices coord_n+1 .. protected_n) are never
-#     dropped (they are constraint-edge endpoints).
-#   - Coord and hex rows at exactly the location of an earlier point are
-#     always dropped, whatever the tolerances.
+#     merged otherwise (they are constraint-edge endpoints). Rings that meet
+#     at a vertex, or a ring that repeats one, then share that vertex.
 #   - Coord rows (1 .. coord_n) may be dropped when within `tol_coord` of a
 #     boundary point or an earlier kept coord.
 #   - Hex rows (protected_n+1 .. nrow(points)) may be dropped when within
@@ -521,9 +531,7 @@ dedup_with_protected <- function(points, n_coord, n_protected,
   rep_of <- seq_len(n)
   location <- complex(real = points[order_idx, 1],
                       imaginary = points[order_idx, 2])
-  first <- match(location, location)
-  first[seq_len(n_bnd)] <- seq_len(n_bnd)  # protected: constraint endpoint
-  rep_of[order_idx] <- order_idx[first]
+  rep_of[order_idx] <- order_idx[match(location, location)]
   keep <- rep_of == seq_len(n)
 
   if (length(order_idx) >= 2L && (tol_coord > 0 || tol_hex > 0)) {
@@ -555,6 +563,53 @@ dedup_with_protected <- function(points, n_coord, n_protected,
   list(points = points[keep, , drop = FALSE],
        boundary_edges = boundary_edges,
        index = index)
+}
+
+# Split every constraint edge at the constraint vertices that lie on it
+# (within `tol`), so that rings running along each other share whole edges.
+split_edges_at_vertices <- function(edges, points, tol) {
+  vert <- unique(as.integer(edges))
+  vert <- vert[order(points[vert, 1])]
+  vx <- points[vert, 1]
+  vy <- points[vert, 2]
+  from <- points[edges[, 1], , drop = FALSE]
+  to <- points[edges[, 2], , drop = FALSE]
+  # Vertices in the x range of each edge
+  first <- findInterval(pmin(from[, 1], to[, 1]) - tol, vx,
+                        left.open = TRUE) + 1L
+  last <- findInterval(pmax(from[, 1], to[, 1]) + tol, vx)
+
+  pieces <- lapply(seq_len(nrow(edges)), function(i) {
+    e <- edges[i, ]
+    dx <- to[i, 1] - from[i, 1]
+    dy <- to[i, 2] - from[i, 2]
+    len <- sqrt(dx^2 + dy^2)
+    if (len == 0) return(e)
+    k <- first[i]:last[i]
+    px <- vx[k] - from[i, 1]
+    py <- vy[k] - from[i, 2]
+    along <- (px * dx + py * dy) / len
+    on_edge <- abs(px * dy - py * dx) / len <= tol &
+      along > tol & along < len - tol
+    if (!any(on_edge)) return(e)
+    path <- c(e[1], vert[k][on_edge][order(along[on_edge])], e[2])
+    rbind(path[-length(path)], path[-1], deparse.level = 0)
+  })
+  matrix(as.integer(unlist(pieces)), ncol = 2, byrow = TRUE)
+}
+
+# Edges that separate the inside of the domain from the outside, given the
+# edges of all its rings. Inside and outside follow the even-odd rule, so an
+# edge that occurs an even number of times (a hole running along the outer
+# ring, a spike traced out and back) separates nothing and is removed, as is
+# an edge of zero length.
+odd_edges <- function(edges) {
+  lo <- pmin(edges[, 1], edges[, 2])
+  hi <- pmax(edges[, 1], edges[, 2])
+  key <- complex(real = lo, imaginary = hi)
+  id <- match(key, key)
+  count <- tabulate(id, nbins = length(id))
+  edges[lo != hi & count %% 2 == 1, , drop = FALSE]
 }
 
 # Build an edge loop connecting consecutive 1-based vertex indices
