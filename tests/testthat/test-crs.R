@@ -57,3 +57,14 @@ test_that("CRS propagates through as_tulpa_mesh", {
   expect_false(is.null(crs))
   expect_equal(crs$epsg, 4326L)
 })
+
+test_that("CRS is propagated through mesh operations", {
+  skip_if_not_installed("sf")
+  set.seed(1)
+  mesh <- set_crs(tulpa_mesh(cbind(runif(20), runif(20))), 4326)
+  crs <- mesh_crs(mesh)
+
+  expect_equal(mesh_crs(subdivide_mesh(mesh)), crs)
+  expect_equal(mesh_crs(subset_mesh(mesh, 1:5)), crs)
+  expect_equal(mesh_crs(refine_mesh(mesh, mesh_quality(mesh)$area)), crs)
+})

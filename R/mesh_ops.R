@@ -73,7 +73,7 @@ subdivide_mesh <- function(mesh) {
   edges <- do.call(rbind, edge_list)
   storage.mode(edges) <- "integer"
 
-  structure(
+  out <- structure(
     list(
       vertices = new_verts,
       triangles = new_tris,
@@ -85,6 +85,8 @@ subdivide_mesh <- function(mesh) {
     ),
     class = "tulpa_mesh"
   )
+  if (!is.null(mesh$crs)) out$crs <- mesh$crs
+  out
 }
 
 #' Identify Disconnected Mesh Components
@@ -216,7 +218,7 @@ subset_mesh <- function(mesh, triangles) {
   edges <- do.call(rbind, edge_list)
   storage.mode(edges) <- "integer"
 
-  structure(
+  out <- structure(
     list(
       vertices = new_verts,
       triangles = new_tris,
@@ -228,4 +230,10 @@ subset_mesh <- function(mesh, triangles) {
     ),
     class = "tulpa_mesh"
   )
+  if (!is.null(mesh$lonlat)) {
+    out$lonlat <- mesh$lonlat[used_verts, , drop = FALSE]
+  }
+  if (!is.null(mesh$sphere)) out$sphere <- mesh$sphere
+  if (!is.null(mesh$crs)) out$crs <- mesh$crs
+  out
 }

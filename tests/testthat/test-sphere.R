@@ -89,3 +89,23 @@ test_that("Euler characteristic is 2 for sphere", {
   euler <- mesh$n_vertices - mesh$n_edges + mesh$n_triangles
   expect_equal(euler, 2)
 })
+
+test_that("triangle areas on a sphere are surface areas", {
+  mesh <- tulpa_mesh_sphere(subdivisions = 2)
+  fem <- fem_matrices(mesh, lumped = TRUE)
+
+  expect_equal(sum(fem$ta), sum(fem$C))
+  expect_equal(sum(mesh_quality(mesh)$area), sum(fem$C))
+  # Icosahedral faces of one subdivision level differ little in area
+  expect_gt(min(fem$ta) / max(fem$ta), 0.5)
+})
+
+test_that("subset_mesh keeps the sphere metadata", {
+  mesh <- tulpa_mesh_sphere(subdivisions = 1, radius = 10)
+  sub <- subset_mesh(mesh, 1:10)
+
+  expect_equal(sub$sphere, mesh$sphere)
+  expect_equal(nrow(sub$lonlat), sub$n_vertices)
+  expect_equal(unname(sub$lonlat),
+               unname(tulpaMesh:::xyz_to_lonlat(sub$vertices, 10)))
+})

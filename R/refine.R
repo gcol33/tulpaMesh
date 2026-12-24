@@ -90,19 +90,11 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
     all_points <- rbind(current_verts, centroids)
     storage.mode(all_points) <- "double"
 
-    # Build convex hull boundary to preserve mesh extent
-    hull_idx <- grDevices::chull(all_points)
-    n_hull <- length(hull_idx)
-    hull_edges <- matrix(0L, nrow = n_hull, ncol = 2)
-    for (h in seq_len(n_hull)) {
-      hull_edges[h, 1] <- hull_idx[h]
-      hull_edges[h, 2] <- hull_idx[(h %% n_hull) + 1]
-    }
-
-    # Re-triangulate with all points and hull boundary
+    # Re-triangulate with all points, constrained by the boundary edges of
+    # the current mesh so its extent, concavities and holes are preserved
     result <- cpp_triangulate(
       points = all_points,
-      edges_nullable = hull_edges,
+      edges_nullable = mesh_boundary_edges(current_tris),
       min_dist_tolerance = 1e-10
     )
 
@@ -127,7 +119,7 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
   edges <- do.call(rbind, edge_list)
   storage.mode(edges) <- "integer"
 
-  structure(
+  out <- structure(
     list(
       vertices = current_verts,
       triangles = current_tris,
@@ -139,4 +131,21 @@ refine_mesh <- function(mesh, indicators, threshold = NULL,
     ),
     class = "tulpa_mesh"
   )
+  if (!is.null(mesh$crs)) out$crs <- mesh$crs
+  out
+}
+
+# Boundary edges of a triangulation: the edges that belong to exactly one
+# triangle. Returns a K x 2 integer matrix of 1-based vertex indices.
+mesh_boundary_edges <- function(triangles) {
+  e <- rbind(triangles[, c(1, 2), drop = FALSE],
+             triangles[, c(2, 3), drop = FALSE],
+             triangles[, c(3, 1), drop = FALSE])
+  lo <- pmin(e[, 1], e[, 2])
+  hi <- pmax(e[, 1], e[, 2])
+  key <- as.numeric(lo) * (max(hi) + 1) + hi
+  once <- !(duplicated(key) | duplicated(key, fromLast = TRUE))
+  out <- cbind(lo[once], hi[once])
+  storage.mode(out) <- "integer"
+  out
 }

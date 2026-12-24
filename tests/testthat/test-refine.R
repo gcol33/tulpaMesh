@@ -64,3 +64,28 @@ test_that("refine_mesh validates inputs", {
   expect_error(refine_mesh(mesh, c(1, 2, 3)), "n_triangles")
   expect_error(refine_mesh("not a mesh", rep(1, 10)), "tulpa_mesh")
 })
+
+test_that("refine_mesh preserves holes and concave boundaries", {
+  skip_if_not_installed("sf")
+  set.seed(3)
+  closed <- function(m) rbind(m, m[1, ])
+  th <- seq(0, 2 * pi, length.out = 21)[-21]
+  hole <- cbind(5 + 2 * cos(th), 5 + 2 * sin(th))
+  domain <- sf::st_sfc(sf::st_polygon(list(
+    closed(rbind(c(0, 0), c(10, 0), c(10, 10), c(0, 10))),
+    closed(hole[nrow(hole):1, ])
+  )))
+  holed <- tulpa_mesh(cbind(runif(30, 0, 10), runif(30, 0, 10)),
+                      boundary = domain, max_edge = 1)
+  refined <- refine_mesh(holed, mesh_quality(holed)$area)
+  expect_gt(refined$n_triangles, holed$n_triangles)
+  expect_equal(sum(mesh_quality(refined)$area), sum(mesh_quality(holed)$area))
+
+  c_shape <- rbind(c(0, 0), c(10, 0), c(10, 2), c(2, 2), c(2, 8), c(10, 8),
+                   c(10, 10), c(0, 10))
+  concave <- tulpa_mesh(cbind(runif(20, 0, 2), runif(20, 0, 10)),
+                        boundary = c_shape, max_edge = 1)
+  refined <- refine_mesh(concave, mesh_quality(concave)$area)
+  expect_gt(refined$n_triangles, concave$n_triangles)
+  expect_equal(sum(mesh_quality(refined)$area), 52)
+})
